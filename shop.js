@@ -1,0 +1,434 @@
+/* หน้าร้าน: ลงทะเบียนเครื่อง · เปิดร้าน · ขาย · ปิดร้าน (ทำงานต่อได้แม้เน็ตหลุด) */
+(function () {
+  'use strict';
+  const { LS, api, NetError, esc, baht, num, ymd, thaiDate, thaiClock, weekday, toast, alertErr, beep } = Coop;
+  const $ = id => document.getElementById(id);
+  const CUST = ['ครู', 'อาหารกลางวัน', 'ชุมชน', 'ทั่วไป'];
+
+  let dev = LS.get('device', null);            // { token, id, name }
+  let data = LS.get('shop', null);             // ข้อมูลล่าสุดจาก shopInit
+  let queue = LS.get('queue', []);             // งานรอส่ง [{kind, body}]
+  let day = LS.get('day', null);               // { date, sellers, treasurer, closed, closeInfo }
+  let localSales = LS.get('localSales', {});   // { 'yyyy-mm-dd': [{id,total}] }
+  let training = LS.get('training', false);
+  let skewMs = 0;
+  let cart = [];                               // { key, code, pack, qty, price, name, unit }
+  let cust = { type: null, memberId: '', memberName: '' };
+  let byKey = new Map(), members = new Map();
+
+  /* ---------------- เริ่มต้น ---------------- */
+  Coop.registerSW();
+  setInterval(tick, 1000); tick();
+  window.addEventListener('online', () => { setStatus(); flush(); });
+  window.addEventListener('offline', setStatus);
+  setInterval(flush, 45000);
+
+
+  function start() {
+    if (!dev) return show('scrPair');
+    if (data) { indexData(); route(); }
+    else { $('loadingMsg').textContent = 'กำลังโหลดข้อมูล…'; show('scrLoading'); }
+    refresh();
+    flush();
+  }
+
+  async function refresh() {
+    try {
+      const t0 = Date.now();
+      const r = await api('shopInit', { device: dev.token });
+      skewMs = r.serverTime - (t0 + Date.now()) / 2;
+      delete r.ok;
+      data = r;
+      if (!LS.set('shop', data)) { const lite = Object.assign({}, data, { members: data.members.map(m => Object.assign({}, m, { photo: '' })) }); LS.set('shop', lite); }
+      indexData();
+      // ถ้าเครื่องนี้ไม่มีสถานะวันนี้ แต่เซิร์ฟเวอร์ปิดร้านไปแล้ว ให้ตามเซิร์ฟเวอร์
+      if (r.today && (!day || day.date !== r.today.date) && r.today.status !== 'เปิด') {
+        day = { date: r.today.date, sellers: r.today.sellers, treasurer: r.today.treasurer, closed: true, closeInfo: { salesTotal: num(r.today.salesTotal), cash: num(r.today.cash), diff: num(r.today.diff) } };
+        LS.set('day', day);
+      }
+      route();
+    } catch (e) {
+      if (handleDeviceError(e)) return;
+      if (!data) { $('loadingMsg').innerHTML = 'โหลดข้อมูลไม่ได้: ' + esc(e.message) + '<br><button class="btn" onclick="location.reload()">ลองใหม่</button>'; show('scrLoading'); }
+    }
+    setStatus();
+  }
+
+  function indexData() {
+    $('shopName').textContent = (data.settings && data.settings.schoolName) ? 'สหกรณ์ ' + data.settings.schoolName : 'สหกรณ์โรงเรียน';
+    byKey = new Map();
+    data.products.forEach(p => {
+      byKey.set(String(p.code).toUpperCase(), { p, pack: false });
+      if (p.barcode) byKey.set(String(p.barcode).toUpperCase(), { p, pack: false });
+      if (p.packSize > 1) byKey.set((p.code + '.L').toUpperCase(), { p, pack: true });
+    });
+    members = new Map(data.members.map(m => [String(m.id), m]));
+  }
+
+  function route() {
+    const today = ymd(now());
+    stopCam();
+    if (!data) return;
+    if (day && day.date === today && day.closed) return showClosed();
+    if (day && day.date === today) return show('scrSell');
+    showOpen();
+  }
+
+  function show(id) {
+    ['scrPair', 'scrLoading', 'scrOpen', 'scrSell', 'scrClosed'].forEach(s => $(s).classList.toggle('hidden', s !== id));
+    $('saveBar').classList.toggle('hidden', id !== 'scrSell');
+    if (id === 'scrSell') { renderCart(); renderCust(); }
+  }
+
+  const now = () => new Date(Date.now());
+
+  function tick() {
+    $('clock').textContent = thaiClock(new Date());
+    const off = Math.abs(skewMs) > 5 * 60000;
+    $('skewBanner').classList.toggle('hidden', !off);
+    if (off) $('skewBanner').textContent = '⚠️ นาฬิกามือถือเครื่องนี้คลาดจากเวลาจริง ' + Math.round(Math.abs(skewMs) / 60000) + ' นาที ให้ตั้งเวลาอัตโนมัติในการตั้งค่ามือถือ';
+    $('trainBanner').classList.toggle('hidden', !training);
+    document.body.classList.toggle('training', training);
+  }
+
+  function setStatus() {
+    const el = $('status'), n = queue.length;
+    el.className = 'pill';
+    if (!navigator.onLine) { el.textContent = 'ออฟไลน์' + (n ? ' · รอส่ง ' + n : ''); el.classList.add('warn'); }
+    else if (n) { el.textContent = 'รอส่ง ' + n; el.classList.add('warn'); }
+    else el.textContent = 'ออนไลน์';
+  }
+
+  /* ---------------- ลงทะเบียนเครื่อง ---------------- */
+  async function doPair(code) {
+    show('scrPair');
+    $('pairMsg').textContent = 'กำลังลงทะเบียน…';
+    try {
+      const r = await api('pair', { code: String(code).trim() });
+      dev = { token: r.token, id: r.deviceId, name: r.deviceName };
+      LS.set('device', dev);
+      toast('ลงทะเบียนเครื่องแล้ว: ' + r.deviceName);
+      data = null; start();
+    } catch (e) {
+      $('pairMsg').textContent = 'ลงทะเบียนไม่สำเร็จ: ' + e.message;
+    }
+  }
+  $('btnPairCode').onclick = () => { const c = $('pairCode').value.trim(); if (c) doPair(c); };
+  $('btnPairScan').onclick = () => startCam('pairReader', text => {
+    const m = String(text).match(/pair=([A-Za-z0-9]+)/);
+    stopCam();
+    doPair(m ? m[1] : text);
+  });
+
+  function handleDeviceError(e) {
+    if (e && (e.code === 'DEVICE_NOT_PAIRED' || e.code === 'DEVICE_REVOKED')) {
+      dev = null; LS.del('device');
+      show('scrPair');
+      $('pairMsg').textContent = e.code === 'DEVICE_REVOKED' ? 'ครูยกเลิกการใช้งานเครื่องนี้แล้ว ต้องลงทะเบียนใหม่' : 'เครื่องนี้ต้องลงทะเบียนใหม่ ให้ครูสร้าง QR ลงทะเบียน';
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------------- เปิดร้าน ---------------- */
+  let pickSellers = [];
+  function showOpen() {
+    show('scrOpen');
+    $('openDate').textContent = thaiDate(now(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const r = (data.roster || []).find(x => Number(x.weekday) === weekday(now()));
+    pickSellers = r ? r.memberIds.split(',').filter(Boolean) : [];
+    renderSellerChips();
+    const sel = $('selTreasurer');
+    const offs = data.officers || [];
+    sel.innerHTML = '<option value="">— เลือก —</option>' + offs.map(o => `<option value="${esc(o.name)}">${esc(o.name)} (${esc(o.position)})</option>`).join('');
+    const t = offs.find(o => /เหรัญญิก/.test(o.position));
+    if (t) sel.value = t.name;
+    const tn = data.settings && data.settings.teacherName;
+    $('teacherLine').textContent = tn ? 'ครูผู้ดูแลสหกรณ์: ' + tn : 'ยังไม่ได้ตั้งชื่อครูผู้ดูแลในหน้าครู';
+  }
+  function renderSellerChips() {
+    const ids = new Set((data.officers || []).map(o => o.memberId).concat(pickSellers));
+    $('sellerChips').innerHTML = [...ids].map(id => {
+      const m = members.get(id) || (data.officers || []).find(o => o.memberId === id) || { name: id };
+      return `<button class="chip ${pickSellers.includes(id) ? 'on' : ''}" data-id="${esc(id)}">${esc(m.name)}</button>`;
+    }).join('') || '<span class="muted small">ยังไม่มีรายชื่อเจ้าหน้าที่ ให้ครูเพิ่มในหน้าครู หรือเพิ่มด้วยเลขที่สมาชิกด้านล่าง</span>';
+    $('sellerChips').querySelectorAll('.chip').forEach(b => b.onclick = () => {
+      const id = b.dataset.id;
+      pickSellers = pickSellers.includes(id) ? pickSellers.filter(x => x !== id) : pickSellers.concat(id);
+      renderSellerChips();
+    });
+  }
+  $('btnAddSeller').onclick = () => {
+    const id = $('addSeller').value.trim();
+    if (!members.has(id)) return toast('ไม่พบเลขที่สมาชิก ' + id, 'error');
+    if (!pickSellers.includes(id)) pickSellers.push(id);
+    $('addSeller').value = '';
+    renderSellerChips();
+  };
+  $('btnOpen').onclick = () => {
+    if (!pickSellers.length) return toast('เลือกนักเรียนเวรอย่างน้อย 1 คน', 'warning');
+    const names = pickSellers.map(id => (members.get(id) || {}).name || id);
+    day = { date: ymd(now()), sellerIds: pickSellers, sellers: names.join(', '), treasurer: $('selTreasurer').value, closed: false };
+    LS.set('day', day);
+    if (!training) enqueue('openDay', { date: day.date, sellers: day.sellers, treasurer: day.treasurer, clientTime: Date.now() });
+    show('scrSell');
+  };
+
+  /* ---------------- กล้องสแกน ---------------- */
+  let scanner = null, scanEl = null, lastScan = { t: '', at: 0 };
+  async function startCam(elId, onCode) {
+    if (typeof Html5Qrcode === 'undefined') return toast('โหลดตัวสแกนไม่ได้ ใช้ปุ่มพิมพ์รหัสแทน', 'error');
+    await stopCam();
+    const el = $(elId);
+    el.classList.remove('hidden');
+    const F = Html5QrcodeSupportedFormats;
+    scanner = new Html5Qrcode(elId, { verbose: false, formatsToSupport: [F.QR_CODE, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39], experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    scanEl = elId;
+    try {
+      await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(Math.min(w * 0.8, 300)), height: Math.floor(Math.min(h * 0.6, 200)) }) }, text => {
+        const t = String(text).trim(), n = Date.now();
+        if (t === lastScan.t && n - lastScan.at < 1500) return;
+        lastScan = { t, at: n };
+        onCode(t);
+      }, () => {});
+      if (elId === 'reader') $('btnCam').textContent = '⏹ ปิดกล้อง';
+    } catch (e) {
+      el.classList.add('hidden'); scanner = null;
+      Swal.fire({ icon: 'error', title: 'เปิดกล้องไม่ได้', text: 'ตรวจว่าอนุญาตให้เว็บใช้กล้องแล้ว (iPhone: ตั้งค่า > Safari > กล้อง)' });
+    }
+  }
+  async function stopCam() {
+    if (scanner) { try { await scanner.stop(); scanner.clear(); } catch (e) { /* ignore */ } }
+    scanner = null;
+    if (scanEl) $(scanEl).classList.add('hidden');
+    scanEl = null;
+    $('btnCam').textContent = '📷 เปิดกล้องสแกน';
+  }
+  $('btnCam').onclick = () => (scanner && scanEl === 'reader' ? stopCam() : startCam('reader', addByCode));
+
+  /* ---------------- ตะกร้า ---------------- */
+  function addByCode(text) {
+    const mm = String(text).trim().match(/^M:(.+)$/);   // QR บัตรสมาชิก
+    if (mm) {
+      const m = members.get(mm[1]);
+      if (!m) { beep(false); return toast('ไม่พบสมาชิก ' + mm[1], 'error'); }
+      beep(true);
+      cust = { type: 'สมาชิก', memberId: m.id, memberName: m.name };
+      $('memberCode').value = m.id;
+      return renderCust();
+    }
+    const hit = byKey.get(String(text).trim().toUpperCase());
+    if (!hit) { beep(false); return Swal.fire({ toast: true, position: 'top', timer: 3000, showConfirmButton: false, icon: 'error', title: 'ไม่พบสินค้ารหัส ' + text }); }
+    beep(true);
+    addItem(hit.p, hit.pack);
+  }
+  function addItem(p, pack) {
+    const key = p.code + (pack ? '.L' : '');
+    const line = cart.find(c => c.key === key);
+    if (line) line.qty++;
+    else cart.push({ key, code: p.code, pack, qty: 1, price: pack ? p.packPrice : p.price, name: p.name, unit: pack ? p.packName : p.unit });
+    renderCart();
+  }
+  function cartTotal() { return cart.reduce((a, c) => a + c.qty * c.price, 0); }
+  function renderCart() {
+    const box = $('cart');
+    if (!cart.length) box.innerHTML = '<div class="cart-empty">ยังไม่มีสินค้า · สแกน พิมพ์รหัส หรือค้นหา</div>';
+    else box.innerHTML = cart.map((c, i) => `<div class="item"><div class="nm"><b>${esc(c.name)}</b><small>${baht(c.price)} / ${esc(c.unit)}</small></div>
+      <div class="qty"><button data-i="${i}" data-d="-1">−</button><span>${c.qty}</span><button data-i="${i}" data-d="1">+</button></div>
+      <div class="amt">${baht(c.qty * c.price)}</div></div>`).join('');
+    box.querySelectorAll('.qty button').forEach(b => b.onclick = () => {
+      const c = cart[b.dataset.i];
+      c.qty += Number(b.dataset.d);
+      if (c.qty <= 0) cart.splice(b.dataset.i, 1);
+      renderCart();
+    });
+    $('total').textContent = baht(cartTotal());
+    updateSave();
+  }
+
+  $('btnType').onclick = async () => {
+    const { value } = await Swal.fire({ title: 'พิมพ์รหัสสินค้า', input: 'text', inputPlaceholder: 'เช่น P001 หรือเลขบาร์โค้ด', showCancelButton: true, confirmButtonText: 'เพิ่ม', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#2e7d32', inputAttributes: { autocapitalize: 'characters' } });
+    if (value) addByCode(value);
+  };
+
+  $('btnSearch').onclick = () => {
+    const items = [];
+    data.products.forEach(p => {
+      items.push({ p, pack: false });
+      if (p.packSize > 1) items.push({ p, pack: true });
+    });
+    const rowHtml = it => `<div class="list-row" data-k="${esc(it.p.code + (it.pack ? '.L' : ''))}">
+      ${it.p.photo ? `<img class="thumb" src="${it.p.photo}">` : '<div class="thumb">🛒</div>'}
+      <div class="grow" style="text-align:left"><b>${esc(it.p.name)}${it.pack ? ' (' + esc(it.p.packName) + ')' : ''}</b><div class="small muted">${esc(it.p.code)} · ${baht(it.pack ? it.p.packPrice : it.p.price)}</div></div></div>`;
+    Swal.fire({
+      title: 'ค้นหาสินค้า', showConfirmButton: false, showCloseButton: true,
+      html: '<input type="search" id="sq" placeholder="พิมพ์ชื่อหรือรหัส"><div id="sl" style="max-height:55vh;overflow:auto;margin-top:8px"></div>',
+      didOpen: () => {
+        const draw = () => {
+          const q = $('sq').value.trim().toLowerCase();
+          const list = items.filter(it => !q || it.p.name.toLowerCase().includes(q) || String(it.p.code).toLowerCase().includes(q) || String(it.p.barcode || '').includes(q)).slice(0, 80);
+          $('sl').innerHTML = list.map(rowHtml).join('') || '<p class="muted">ไม่พบสินค้า</p>';
+          $('sl').querySelectorAll('.list-row').forEach(r => r.onclick = () => { addByCode(r.dataset.k); Swal.close(); });
+        };
+        $('sq').oninput = draw; draw();
+      },
+    });
+  };
+
+  /* ---------------- ผู้ซื้อ ---------------- */
+  $('memberCode').oninput = () => {
+    const id = $('memberCode').value.trim();
+    const m = members.get(id);
+    cust = m ? { type: 'สมาชิก', memberId: m.id, memberName: m.name } : { type: null, memberId: id, memberName: '' };
+    renderCust();
+  };
+  $('custBtns').querySelectorAll('button').forEach(b => b.onclick = () => {
+    const c = b.dataset.c;
+    cust = cust.type === c ? { type: null, memberId: '', memberName: '' } : { type: c, memberId: c, memberName: c };
+    $('memberCode').value = '';
+    renderCust();
+  });
+  function renderCust() {
+    const box = $('memberBox');
+    if (cust.type === 'สมาชิก') {
+      const m = members.get(cust.memberId);
+      box.innerHTML = (m.photo ? `<img class="avatar" src="${m.photo}">` : '<div class="avatar">👤</div>') + `<div><div class="ok">${esc(m.name)}</div><div class="small muted">${esc(m.class || '')} · เลขที่สมาชิก ${esc(m.id)}</div></div>`;
+    } else if (CUST.includes(cust.type)) box.innerHTML = `<div class="avatar">🧾</div><div class="ok">${esc(cust.type)}</div>`;
+    else if (cust.memberId) box.innerHTML = '<div class="bad">ไม่พบเลขที่สมาชิกนี้</div>';
+    else box.innerHTML = '<div class="muted small">กรอกเลขที่สมาชิก หรือเลือกประเภทผู้ซื้อด้านล่าง</div>';
+    $('custBtns').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.c === cust.type));
+    updateSave();
+  }
+  function updateSave() {
+    const ok = cart.length && cust.type;
+    $('btnSave').disabled = !ok;
+    $('btnSave').textContent = cart.length ? 'บันทึก ' + baht(cartTotal()) : 'บันทึกการขาย';
+  }
+
+  /* ---------------- บันทึกการขาย ---------------- */
+  $('btnSave').onclick = () => {
+    if (!cart.length || !cust.type) return;
+    const total = cartTotal();
+    const sale = {
+      id: 'B' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(),
+      clientTime: Date.now(), custType: cust.type, memberId: cust.memberId, memberName: cust.memberName,
+      items: cart.map(c => ({ code: c.code, pack: c.pack, qty: c.qty, price: c.price, name: c.name })),
+    };
+    const who = cust.type === 'สมาชิก' ? cust.memberName : cust.type;
+    if (!training) {
+      const d = ymd(now());
+      (localSales[d] = localSales[d] || []).push({ id: sale.id, total });
+      Object.keys(localSales).sort().slice(0, -7).forEach(k => delete localSales[k]);   // เก็บแค่ 7 วันล่าสุด
+      LS.set('localSales', localSales);
+      // ตัดสต็อกในเครื่องเพื่อให้หน้าค้นหาแสดงตรง
+      cart.forEach(c => { const p = data.products.find(x => x.code === c.code); if (p) p.stock -= c.qty * (c.pack ? p.packSize : 1); });
+      enqueue('sales', { sales: [sale] });
+    }
+    Swal.fire({ icon: 'success', title: (training ? '[ฝึก] ' : '') + 'บันทึก ' + baht(total), text: who, timer: 1300, showConfirmButton: false });
+    cart = []; cust = { type: null, memberId: '', memberName: '' }; $('memberCode').value = '';
+    renderCart(); renderCust();
+  };
+
+  /* ---------------- คิวส่งข้อมูล ---------------- */
+  function enqueue(kind, body) {
+    queue.push({ kind, body });
+    LS.set('queue', queue);
+    setStatus();
+    flush();
+  }
+  let flushing = false;
+  async function flush() {
+    if (flushing || !dev || !queue.length || !navigator.onLine) return setStatus();
+    flushing = true;
+    try {
+      while (queue.length) {
+        const head = queue[0];
+        let n = 1, body = head.body;
+        if (head.kind === 'sales') {   // รวมบิลที่ติดกันส่งทีเดียว
+          const sales = [];
+          for (let i = 0; i < queue.length && queue[i].kind === 'sales' && sales.length < 40; i++) { sales.push(...queue[i].body.sales); n = i + 1; }
+          body = { sales };
+        }
+        try {
+          await api(head.kind, Object.assign({ device: dev.token }, body));
+        } catch (e) {
+          if (e instanceof NetError) break;
+          if (handleDeviceError(e)) break;
+          const bad = LS.get('rejected', []); bad.push({ item: head, error: e.message, at: Date.now() }); LS.set('rejected', bad);
+          Swal.fire({ icon: 'warning', title: 'มีรายการส่งไม่สำเร็จ', text: e.message + ' (เก็บไว้ในเครื่องแล้ว แจ้งครู)' });
+        }
+        queue.splice(0, n);
+        LS.set('queue', queue);
+      }
+    } finally { flushing = false; setStatus(); }
+  }
+
+  /* ---------------- ปิดร้าน ---------------- */
+  async function closeShop() {
+    const d = ymd(now());
+    const total = (localSales[d] || []).reduce((a, s) => a + s.total, 0);
+    const sellers = (day && day.sellers ? day.sellers.split(', ') : []);
+    const { value } = await Swal.fire({
+      title: 'ปิดร้าน',
+      html: `<div style="text-align:left">
+        <div class="muted small">ยอดขายวันนี้ในเครื่องนี้</div><div class="big-total">${baht(total)}</div>
+        <label class="f">เงินที่นับได้จริง (บาท)</label><input type="number" id="cCash" inputmode="decimal" min="0" step="any">
+        <div id="cDiff" class="small" style="margin-top:4px"></div>
+        <label class="f">ผู้ส่งเงิน (กรรมการขายสินค้า)</label>
+        <select id="cSender">${sellers.map(s => `<option>${esc(s)}</option>`).join('')}</select>
+        <label class="f">ผู้รับเงิน (เหรัญญิก)</label><input type="text" id="cTreas" value="${esc((day && day.treasurer) || '')}">
+        <label style="display:flex;gap:8px;margin-top:10px;align-items:center"><input type="checkbox" id="cOk"> เหรัญญิกได้รับเงินแล้ว</label>
+        ${queue.length ? `<p class="small" style="color:#ef6c00">มี ${queue.length} รายการยังไม่ได้ส่ง ระบบจะส่งให้เมื่อมีเน็ต</p>` : ''}
+      </div>`,
+      showCancelButton: true, confirmButtonText: 'ปิดร้าน', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#2e7d32',
+      didOpen: () => { $('cCash').oninput = () => { const v = num($('cCash').value) - total; $('cDiff').innerHTML = $('cCash').value === '' ? '' : (v === 0 ? '<span class="ok">ตรงกับยอดขาย</span>' : `<span class="bad">${v > 0 ? 'เงินเกิน' : 'เงินขาด'} ${baht(Math.abs(v))}</span>`); }; },
+      preConfirm: () => {
+        if ($('cCash').value === '') { Swal.showValidationMessage('กรอกเงินที่นับได้'); return false; }
+        if (!$('cTreas').value.trim()) { Swal.showValidationMessage('กรอกชื่อเหรัญญิก'); return false; }
+        return { cash: num($('cCash').value), sender: $('cSender').value, treasurer: $('cTreas').value.trim(), treasurerOk: $('cOk').checked };
+      },
+    });
+    if (!value) return;
+    await stopCam();
+    day = Object.assign(day || { date: d }, { closed: true, closeInfo: { salesTotal: total, cash: value.cash, diff: value.cash - total, sender: value.sender, treasurer: value.treasurer } });
+    LS.set('day', day);
+    if (!training) enqueue('closeDay', Object.assign({ date: d, clientTime: Date.now() }, value));
+    showClosed();
+  }
+  function showClosed() {
+    show('scrClosed');
+    const ci = (day && day.closeInfo) || {};
+    $('closedSummary').innerHTML = `<p>ยอดขาย <b>${baht(ci.salesTotal)}</b> · เงินที่นับได้ <b>${baht(ci.cash)}</b><br>
+      ${num(ci.diff) === 0 ? '<span class="ok">เงินตรงกับยอดขาย</span>' : `<span class="bad">${num(ci.diff) > 0 ? 'เงินเกิน' : 'เงินขาด'} ${baht(Math.abs(num(ci.diff)))}</span>`}</p>
+      <p class="small muted">รอครูตรวจในหน้าครู</p>`;
+  }
+  $('btnReopen').onclick = () => { day.closed = false; LS.set('day', day); show('scrSell'); };
+
+  /* ---------------- เมนู ---------------- */
+  $('btnMenu').onclick = async () => {
+    const isSell = !$('scrSell').classList.contains('hidden');
+    const res = await Swal.fire({
+      title: 'เมนู', showConfirmButton: false, showCloseButton: true,
+      html: `<div style="display:grid;gap:8px">
+        ${isSell ? '<button class="btn green" data-a="close">🔒 ปิดร้าน</button>' : ''}
+        <button class="btn" data-a="reload">🔄 โหลดรายการสินค้า/สมาชิกใหม่</button>
+        <button class="btn" data-a="sync">📤 ส่งข้อมูลที่ค้าง (${queue.length})</button>
+        <button class="btn ${training ? 'on' : ''}" data-a="train">🎓 โหมดฝึกขาย: ${training ? 'เปิดอยู่' : 'ปิดอยู่'}</button>
+        <p class="small muted">${dev ? 'เครื่อง: ' + esc(dev.name) : ''}</p></div>`,
+      didOpen: el => el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => Swal.close({ isConfirmed: true, value: b.dataset.a })),
+    });
+    const a = res && res.value;
+    if (a === 'close') closeShop();
+    if (a === 'reload') { await refresh(); toast('โหลดข้อมูลแล้ว'); }
+    if (a === 'sync') { await flush(); toast(queue.length ? 'ยังส่งไม่ได้ (ไม่มีเน็ต)' : 'ส่งครบแล้ว', queue.length ? 'warning' : 'success'); }
+    if (a === 'train') {
+      const r = await Swal.fire({ title: training ? 'ปิดโหมดฝึก?' : 'เปิดโหมดฝึกขาย?', text: training ? 'กลับไปบันทึกการขายจริง' : 'รายการที่บันทึกระหว่างฝึกจะไม่เข้าระบบ', showCancelButton: true, confirmButtonText: 'ตกลง', cancelButtonText: 'ยกเลิก' });
+      if (r.isConfirmed) { training = !training; LS.set('training', training); tick(); }
+    }
+  };
+
+  /* ---------------- เริ่มทำงาน (ท้ายไฟล์ เพื่อให้ตัวแปรทั้งหมดพร้อมก่อน) ---------------- */
+  const hashPair = (location.hash.match(/pair=([A-Za-z0-9]+)/) || [])[1];
+  if (hashPair) { history.replaceState(null, '', location.pathname); doPair(hashPair); }
+  else start();
+})();

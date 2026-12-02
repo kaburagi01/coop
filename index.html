@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#6a1b9a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>หน้าร้าน · สหกรณ์โรงเรียน</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="grow">
+    <h1 id="shopName">สหกรณ์โรงเรียน</h1>
+    <div class="sub" id="clock">&nbsp;</div>
+  </div>
+  <span class="pill" id="status">…</span>
+  <button class="iconbtn" id="btnMenu" aria-label="เมนู">☰</button>
+</div>
+<div class="banner red hidden" id="skewBanner"></div>
+<div class="banner yellow hidden" id="trainBanner">โหมดฝึกขาย: รายการที่กดบันทึกจะไม่ถูกส่งเข้าระบบ</div>
+
+<!-- ลงทะเบียนเครื่อง -->
+<main id="scrPair" class="hidden">
+  <div class="card">
+    <h2>เครื่องนี้ยังไม่ได้ลงทะเบียน</h2>
+    <p class="muted" id="pairMsg">ให้ครูเปิดหน้าครู → ตั้งค่า → เครื่องหน้าร้าน → เพิ่มเครื่อง แล้วสแกน QR ที่ขึ้นบนจอ</p>
+    <div id="pairReader"></div>
+    <button class="btn purple block" id="btnPairScan">📷 สแกน QR ลงทะเบียน</button>
+    <label class="f" for="pairCode">หรือพิมพ์รหัสลงทะเบียน 8 ตัว</label>
+    <div class="row"><input type="text" id="pairCode" class="grow" autocomplete="off" style="text-transform:uppercase"><button class="btn green" id="btnPairCode">ลงทะเบียน</button></div>
+  </div>
+</main>
+
+<!-- กำลังโหลด / ผิดพลาด -->
+<main id="scrLoading" class="hidden"><div class="card" id="loadingMsg">กำลังโหลดข้อมูล…</div></main>
+
+<!-- เปิดร้าน -->
+<main id="scrOpen" class="hidden">
+  <div class="card">
+    <h2>เปิดร้าน · <span id="openDate"></span></h2>
+    <label class="f">นักเรียนเวรวันนี้ (แตะเพื่อเลือก/ยกเลิก)</label>
+    <div class="chips" id="sellerChips"></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="addSeller" class="grow" inputmode="numeric" placeholder="เพิ่มคนอื่น: พิมพ์เลขที่สมาชิก"><button class="btn sm" id="btnAddSeller">เพิ่ม</button></div>
+    <label class="f" for="selTreasurer">เหรัญญิก (ผู้รับเงินตอนปิดร้าน)</label>
+    <select id="selTreasurer"></select>
+    <p class="small muted" id="teacherLine"></p>
+  </div>
+  <button class="btn green block" id="btnOpen" style="font-size:19px;padding:14px">เปิดร้าน</button>
+</main>
+
+<!-- ขาย -->
+<main id="scrSell" class="hidden">
+  <div class="card">
+    <div id="reader" class="hidden"></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn purple grow" id="btnCam">📷 เปิดกล้องสแกน</button>
+      <button class="btn" id="btnType" title="พิมพ์รหัสสินค้า">⌨️ รหัส</button>
+      <button class="btn" id="btnSearch" title="ค้นหาสินค้า">🔍 ค้นหา</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>ตะกร้า</h2>
+    <div id="cart"></div>
+    <div class="total"><span>รวม</span><span id="total">฿0</span></div>
+  </div>
+  <div class="card">
+    <h2>ผู้ซื้อ</h2>
+    <input type="text" id="memberCode" inputmode="numeric" autocomplete="off" placeholder="เลขที่สมาชิก">
+    <div class="member-box" id="memberBox"></div>
+    <div class="custs" id="custBtns">
+      <button class="btn" data-c="ครู">ครู</button>
+      <button class="btn" data-c="อาหารกลางวัน">อาหารกลางวัน</button>
+      <button class="btn" data-c="ชุมชน">ชุมชน</button>
+      <button class="btn" data-c="ทั่วไป">ทั่วไป</button>
+    </div>
+  </div>
+  <div style="height:70px"></div>
+</main>
+<div class="savebar hidden" id="saveBar"><button class="btn green" id="btnSave" disabled>บันทึกการขาย</button></div>
+
+<!-- ปิดร้านแล้ว -->
+<main id="scrClosed" class="hidden">
+  <div class="card" style="text-align:center">
+    <div style="font-size:46px">🔒</div>
+    <h2 style="font-size:20px">ปิดร้านแล้ว</h2>
+    <div id="closedSummary"></div>
+    <button class="btn block" id="btnReopen" style="margin-top:12px">เปิดร้านอีกครั้ง</button>
+  </div>
+</main>
+
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script src="shop.js"></script>
+</body>
+</html>

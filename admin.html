@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#6a1b9a">
+<title>หน้าครู · สหกรณ์โรงเรียน</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<div class="topbar">
+  <div class="grow">
+    <h1 id="title">สหกรณ์โรงเรียน · หน้าครู</h1>
+    <div class="sub" id="clock">&nbsp;</div>
+  </div>
+  <span class="pill hidden" id="who"></span>
+  <button class="iconbtn hidden" id="btnLogout" title="ออกจากระบบ">⎋</button>
+</div>
+
+<div id="loginView" class="login hidden">
+  <div class="card">
+    <h2 style="font-size:20px">เข้าสู่ระบบหน้าครู</h2>
+    <p class="muted">ใช้บัญชี Gmail ที่แอดมินหลักเพิ่มไว้</p>
+    <div id="gbtn" style="display:flex;justify-content:center;min-height:44px"></div>
+    <p class="small bad" id="loginErr"></p>
+  </div>
+</div>
+
+<div id="appView" class="layout hidden">
+  <nav class="side" id="nav">
+    <button data-t="dash">📊 แดชบอร์ด</button>
+    <button data-t="days">🗓️ วันขาย / ตรวจปิดร้าน</button>
+    <button data-t="products">📦 สินค้า</button>
+    <button data-t="receive">📥 รับสินค้าเข้า</button>
+    <button data-t="writeoff">🗑️ ตัดสต็อก</button>
+    <button data-t="members">👥 สมาชิก</button>
+    <button data-t="staff">🧑‍💼 เจ้าหน้าที่และเวร</button>
+    <button data-t="settings">⚙️ ตั้งค่า</button>
+  </nav>
+  <section class="content" id="content"></section>
+</div>
+
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>
