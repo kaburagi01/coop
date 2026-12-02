@@ -65,7 +65,7 @@
   function go(t) {
     tab = t;
     $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-    const fn = { dash, days, products, receive, writeoff, members, staff, settings }[t];
+    const fn = { dash, days, reports, products, receive, writeoff, members, staff, settings }[t];
     $('content').innerHTML = '<p class="muted">กำลังโหลด…</p>';
     Promise.resolve(fn()).catch(alertErr);
   }
@@ -83,25 +83,67 @@
   /* ---------------- แดชบอร์ด ---------------- */
   async function dash() {
     const d = await call('dashboard');
-    const max = Math.max(1, ...d.last14.map(x => x.sales));
+    const CUST_COLORS = { 'สมาชิก': '#8e24aa', 'ครู': '#1565c0', 'อาหารกลางวัน': '#2e7d32', 'ชุมชน': '#ef6c00', 'ทั่วไป': '#78909c' };
+    const PALETTE = ['#8e24aa', '#26a69a', '#ffa726', '#42a5f5', '#ec407a', '#7e57c2', '#9ccc65', '#8d6e63'];
+    const hour = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Asia/Bangkok' }));
+    const hello = hour < 12 ? 'สวัสดีตอนเช้า' : hour < 17 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น';
     const todayStr = ymd();
-    const stat = (k, b, extra) => `<div class="stat"><div class="k">${k}</div><div class="v">${baht(b.sales)}</div><div class="s">กำไร ${baht(b.profit)} · ${b.bills} บิล${extra || ''}</div></div>`;
-    $('content').innerHTML = `<h2 class="page">แดชบอร์ด</h2>
-      <div class="grid">
-        ${stat('ยอดขายวันนี้', d.today)}${stat('สัปดาห์นี้ (จ.–อา.)', d.week)}${stat('เดือนนี้', d.month)}
-        <div class="stat"><div class="k">มูลค่าสินค้าคงเหลือ (ทุน)</div><div class="v">${baht(d.stockValue)}</div><div class="s">ของเสียหายเดือนนี้ ${baht(d.lossMonth)}</div></div>
-        <div class="stat"><div class="k">สมาชิก</div><div class="v">${d.memberCount} คน</div><div class="s">&nbsp;</div></div>
+    const stat = (icon, cls, k, v, s) => `<div class="kpi ${cls}"><div class="ki">${icon}</div><div><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div></div>`;
+    const margin = b => (b.sales ? Math.round((b.profit / b.sales) * 100) + '%' : '-');
+
+    // กราฟแท่ง 14 วัน (SVG)
+    const W = 640, H = 190, pad = 24, bw = (W - pad * 2) / 14;
+    const max = Math.max(1, ...d.last14.map(x => x.sales));
+    const bars = d.last14.map((x, i) => {
+      const h = (x.sales / max) * (H - 60), bx = pad + i * bw + 4, by = H - 28 - h, isT = x.date === todayStr;
+      return `<rect x="${bx}" y="${by}" width="${bw - 8}" height="${Math.max(h, 1.5)}" rx="5" fill="${isT ? 'url(#gT)' : 'url(#gB)'}"><title>${thaiDate(x.date)} ${baht(x.sales)}</title></rect>
+        ${x.sales ? `<text x="${bx + (bw - 8) / 2}" y="${by - 5}" text-anchor="middle" class="bv">${Math.round(x.sales).toLocaleString('th-TH')}</text>` : ''}
+        <text x="${bx + (bw - 8) / 2}" y="${H - 10}" text-anchor="middle" class="bl ${isT ? 'bt' : ''}">${Number(x.date.slice(8))}</text>`;
+    }).join('');
+    const barSvg = `<svg viewBox="0 0 ${W} ${H}" class="chart"><defs>
+      <linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ab47bc"/><stop offset="1" stop-color="#6a1b9a"/></linearGradient>
+      <linearGradient id="gT" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#66bb6a"/><stop offset="1" stop-color="#2e7d32"/></linearGradient></defs>
+      <line x1="${pad}" y1="${H - 28}" x2="${W - pad}" y2="${H - 28}" stroke="#e3dcec"/>${bars}</svg>`;
+
+    // โดนัทสัดส่วนผู้ซื้อ
+    const tot = d.byCust.reduce((a, x) => a + x.amount, 0);
+    let ang = -Math.PI / 2;
+    const R = 70, r = 44, cx = 90, cy = 90;
+    const arc = (a0, a1) => { const big = a1 - a0 > Math.PI ? 1 : 0, p = (rad, a) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
+      const [x0, y0] = p(R, a0), [x1, y1] = p(R, a1), [x2, y2] = p(r, a1), [x3, y3] = p(r, a0);
+      return `M${x0},${y0} A${R},${R} 0 ${big} 1 ${x1},${y1} L${x2},${y2} A${r},${r} 0 ${big} 0 ${x3},${y3} Z`; };
+    const slices = d.byCust.map((x, i) => { const a0 = ang, a1 = ang + (x.amount / tot) * Math.PI * 2 * 0.9999; ang = a1; return `<path d="${arc(a0, a1)}" fill="${CUST_COLORS[x.key] || PALETTE[i % 8]}"><title>${x.key} ${baht(x.amount)}</title></path>`; }).join('');
+    const donut = tot ? `<div class="donut"><svg viewBox="0 0 180 180" width="170">${slices}<text x="90" y="86" text-anchor="middle" class="dv">${baht(tot)}</text><text x="90" y="104" text-anchor="middle" class="dl">เดือนนี้</text></svg>
+      <div class="legend">${d.byCust.map((x, i) => `<div><i style="background:${CUST_COLORS[x.key] || PALETTE[i % 8]}"></i>${esc(x.key)}<b>${Math.round((x.amount / tot) * 100)}%</b></div>`).join('')}</div></div>` : '<p class="muted">ยังไม่มีการขายเดือนนี้</p>';
+
+    const hbars = (list, valKey, fmt, colorFn) => {
+      const mx = Math.max(1, ...list.map(x => x[valKey]));
+      return list.map((x, i) => `<div class="hb"><span class="hn">${esc(x.name || x.key)}</span><span class="ht"><span style="width:${(x[valKey] / mx) * 100}%;background:${colorFn(i)}"></span></span><span class="hv">${fmt(x)}</span></div>`).join('');
+    };
+
+    $('content').innerHTML = `
+      <div class="hero"><div><div class="hh">${hello} ${esc(S.me.name)} 👋</div><div class="hs">${thaiDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · สหกรณ์${esc(S.settings.schoolName || '')}</div></div>
+        <div class="qa"><button class="btn" data-go="receive">📥 รับสินค้าเข้า</button><button class="btn" data-go="reports">📄 พิมพ์เอกสาร</button><button class="btn" data-go="products">📦 สินค้า</button></div></div>
+      ${d.pendingDays.length ? `<div class="alert yellow">🔔 มี <b>${d.pendingDays.length} วัน</b>ที่ปิดร้านแล้วรอครูตรวจ <button class="btn sm yellow" data-go="days">ไปตรวจ</button></div>` : ''}
+      <div class="kpis">
+        ${stat('💵', 'k1', 'ยอดขายวันนี้', baht(d.today.sales), `${d.today.bills} บิล · กำไร ${baht(d.today.profit)}`)}
+        ${stat('📆', 'k2', 'สัปดาห์นี้', baht(d.week.sales), `กำไร ${baht(d.week.profit)} (${margin(d.week)})`)}
+        ${stat('🗓️', 'k3', 'เดือนนี้', baht(d.month.sales), `กำไร ${baht(d.month.profit)} · ${d.month.bills} บิล`)}
+        ${stat('👥', 'k4', 'สมาชิก', d.memberCount + ' คน', `ทุนสินค้าคงเหลือ ${baht(d.stockValue)}`)}
       </div>
-      ${d.pendingDays.length ? `<div class="card" style="margin-top:12px;border-color:#f9a825"><b>มี ${d.pendingDays.length} วันรอครูตรวจปิดร้าน</b> <button class="btn sm yellow" id="goDays">ไปตรวจ</button></div>` : ''}
-      <div class="card" style="margin-top:12px"><h2>ยอดขาย 14 วันล่าสุด</h2>
-        <div class="bars">${d.last14.map(x => `<div class="${x.date === todayStr ? 'today' : ''}" style="height:${(x.sales / max) * 100}%" title="${thaiDate(x.date)}: ${baht(x.sales)}"></div>`).join('')}</div>
-        <div class="barlbl">${d.last14.map(x => `<span>${Number(x.date.slice(8))}</span>`).join('')}</div></div>
-      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
-        <div class="card"><h2>สินค้าขายดีเดือนนี้</h2>${d.top.length ? `<table class="t"><tr><th>สินค้า</th><th class="n">จำนวน</th><th class="n">ยอดเงิน</th></tr>${d.top.map(t => `<tr><td>${esc(t.name)}</td><td class="n">${t.qty}</td><td class="n">${baht(t.amount)}</td></tr>`).join('')}</table>` : '<p class="muted">ยังไม่มีการขาย</p>'}</div>
-        <div class="card"><h2>ควรสั่งเพิ่ม (ถึงจุดเตือน)</h2>${d.lowStock.length ? `<table class="t"><tr><th>สินค้า</th><th class="n">คงเหลือ</th><th class="n">จุดเตือน</th></tr>${d.lowStock.map(t => `<tr><td>${esc(t.name)}</td><td class="n bad">${t.stock} ${esc(t.unit)}</td><td class="n">${t.reorder}</td></tr>`).join('')}</table>` : '<p class="muted">ยังไม่มีสินค้าใกล้หมด</p>'}</div>
+      <div class="dgrid">
+        <div class="card span2"><h2>📈 ยอดขาย 14 วันล่าสุด</h2>${barSvg}</div>
+        <div class="card"><h2>🧑‍🤝‍🧑 ใครซื้อมากที่สุด (เดือนนี้)</h2>${donut}</div>
+        <div class="card"><h2>🏆 สินค้าขายดีเดือนนี้</h2>${d.top.length ? hbars(d.top.slice(0, 6), 'amount', x => baht(x.amount), i => PALETTE[i % 8]) : '<p class="muted">ยังไม่มีการขาย</p>'}</div>
+        <div class="card"><h2>🗂️ ยอดขายตามหมวด</h2>${d.byCat.length ? hbars(d.byCat.slice(0, 6), 'amount', x => baht(x.amount), i => PALETTE[(i + 3) % 8]) : '<p class="muted">ยังไม่มีการขาย</p>'}</div>
+        <div class="card"><h2>⚠️ ควรสั่งเพิ่ม</h2>${d.lowStock.length ? `<div class="chips">${d.lowStock.map(t => `<span class="chip warnchip">${esc(t.name)} <b>${t.stock}</b></span>`).join('')}</div>` : '<p class="ok">✓ สินค้ายังพอ</p>'}
+          <p class="small muted" style="margin-top:10px">ของเสียหาย/หมดอายุเดือนนี้ ${baht(d.lossMonth)}</p></div>
       </div>`;
-    if ($('goDays')) $('goDays').onclick = () => go('days');
+    $('content').querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   }
+
+  /* ---------------- รายงาน ---------------- */
+  function reports() { CoopReports.render($('content'), S, call); }
 
   /* ---------------- วันขาย ---------------- */
   async function days() {
@@ -163,7 +205,7 @@
 
   async function productForm(p) {
     const isNew = !p;
-    p = p || { category: 'ทั่วไป', unit: 'ชิ้น', reorder: 5 };
+    p = p || { category: '', unit: 'ชิ้น', reorder: 5 };
     let photo;   // undefined = ไม่เปลี่ยน
     const { isConfirmed, value } = await Swal.fire({
       title: isNew ? 'เพิ่มสินค้า' : 'แก้ไข ' + p.code, width: 640,
@@ -174,7 +216,7 @@
         <div class="full"><label class="f">ชื่อสินค้า *</label><input type="text" id="fName" value="${esc(p.name || '')}"></div>
         <div><label class="f">หน่วยนับ</label><input type="text" id="fUnit" value="${esc(p.unit || '')}" placeholder="ห่อ / กล่อง / ฟอง"></div>
         <div><label class="f">ราคาขาย (บาท) *</label><input type="number" id="fPrice" min="0" step="any" value="${p.price === undefined ? '' : p.price}"></div>
-        <div><label class="f">หมวดในสมุดเงินสด</label><select id="fCat">${S.categories.map(c => `<option ${c === p.category ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+        <div><label class="f">หมวดสินค้า (เลือกหรือพิมพ์ใหม่)</label><input type="text" id="fCat" list="catList" value="${esc(p.category || '')}" placeholder="ขนม / นม / น้ำ / ไข่ …"><datalist id="catList">${S.categories.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
         <div><label class="f">กลุ่มในใบสรุปการขาย</label><input type="text" id="fGroup" value="${esc(p.group || '')}" placeholder="เช่น ขนม, น้ำ, ไอติม"></div>
         <div><label class="f">บาร์โค้ดจากโรงงาน (ถ้ามี)</label><input type="text" id="fBarcode" value="${esc(p.barcode || '')}"></div>
         <div><label class="f">จุดเตือนสั่งซื้อ (เหลือไม่เกิน)</label><input type="number" id="fReorder" min="0" value="${num(p.reorder)}"></div>
@@ -200,7 +242,7 @@
         const ps = num($('fPackSize').value);
         if (ps > 1 && (!$('fPackName').value.trim() || !(num($('fPackPrice').value) > 0))) return Swal.showValidationMessage('หน่วยใหญ่: กรอกชื่อและราคาให้ครบ');
         return {
-          code: p.code, name, price: num(price), unit: $('fUnit').value.trim(), category: $('fCat').value, group: $('fGroup').value.trim(),
+          code: p.code, name, price: num(price), unit: $('fUnit').value.trim(), category: $('fCat').value.trim() || 'ทั่วไป', group: $('fGroup').value.trim(),
           barcode: $('fBarcode').value.trim(), reorder: num($('fReorder').value), desc: $('fDesc').value.trim(),
           packName: $('fPackName').value.trim(), packSize: ps, packPrice: num($('fPackPrice').value), photo,
         };
