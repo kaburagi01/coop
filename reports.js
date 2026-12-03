@@ -44,6 +44,8 @@
     { id: 'matrix', icon: '📅', title: 'ตารางยอดซื้อสมาชิกรายเดือน', desc: 'สมาชิกแต่ละคน ซื้อวันไหน กี่บาท', pick: 'month' },
     { id: 'ledger', icon: '📒', title: 'บัญชีย่อยสะสมยอดซื้อของสมาชิก', desc: 'ยกมา · รายวัน · ยกไป', pick: 'month' },
     { id: 'stock', icon: '📦', title: 'บัญชีคุมสินค้ารายหน่วย', desc: 'รับ · จ่าย · คงเหลือ ของสินค้าแต่ละตัว', pick: 'monthProduct' },
+    { id: 'register', icon: '🏦', title: 'ทะเบียนหุ้นและเงินออม', desc: 'หุ้น เงินออม ปันผลค้างจ่าย ของสมาชิกทุกคน', pick: 'none', own: true },
+    { id: 'dividend', icon: '🎁', title: 'ตารางปันผลประจำปี', desc: 'สมาชิกแต่ละคนได้ปันผลกี่บาท', pick: 'divyear', own: true },
   ];
 
   function render(container, s, callFn) {
@@ -58,6 +60,8 @@
         ${t.pick === 'period' ? `<div class="seg">${[['day', 'รายวัน'], ['week', 'รายสัปดาห์'], ['month', 'รายเดือน'], ['year', 'รายปี']].map(([k, l]) => `<button class="${state.period === k ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>
           ${state.period === 'month' ? `<label>เดือน <input type="month" id="rMonth" value="${state.month}"></label>` : state.period === 'year' ? `<label>ปี พ.ศ. <input type="number" id="rYear" value="${be(state.date.slice(0, 4))}" style="width:110px"></label>` : `<label>${state.period === 'week' ? 'วันใดก็ได้ในสัปดาห์' : 'วันที่'} <input type="date" id="rDate" value="${state.date}"></label>`}` : ''}
         ${t.pick === 'month' || t.pick === 'monthProduct' ? `<label>เดือน <input type="month" id="rMonth" value="${state.month}"></label>` : ''}
+        ${t.pick === 'divyear' ? `<label>ปีบัญชี <select id="rDiv">${(S.dividends || []).map(d => `<option value="${esc(d.year)}" ${String(d.year) === state.divYear ? 'selected' : ''}>${esc(d.year)} (${d.rate}%)</option>`).join('') || '<option value="">ยังไม่ได้คิดปันผล</option>'}</select></label>` : ''}
+        ${t.pick === 'none' ? '<span class="muted">ยอด ณ ปัจจุบัน</span>' : ''}
         ${t.pick === 'monthProduct' ? `<label>สินค้า <select id="rProd"><option value="">ทุกสินค้าที่มีความเคลื่อนไหว</option>${S.products.map(p => `<option value="${esc(p.code)}" ${p.code === state.product ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
         <button class="btn purple" id="rShow">👁️ แสดงตัวอย่าง</button>
       </div>
@@ -72,6 +76,7 @@
     if ($('rMonth')) state.month = $('rMonth').value || state.month;
     if ($('rYear')) state.date = (Number($('rYear').value) - 543) + state.date.slice(4);
     if ($('rProd')) state.product = $('rProd').value;
+    if ($('rDiv')) state.divYear = $('rDiv').value;
   }
 
   function range() {
@@ -88,11 +93,16 @@
     const out = $('rOut');
     out.innerHTML = '<div class="card muted">กำลังสร้างเอกสาร…</div>';
     try {
+      const tt = TYPES.find(x => x.id === state.type);
+      let doc;
+      if (tt.own) doc = await BUILD[state.type]();
+      else {
       const [from, to] = range();
       const R = await call('reportData', { from, to });
       R.salesObj = R.sales.map(a => ({ billId: a[0], date: a[1], time: a[2], custType: a[3], memberId: a[4], memberName: a[5], code: a[6], name: a[7], unit: a[8], qty: a[9], baseQty: a[10], price: a[11], amount: a[12], cost: a[13], profit: a[14], category: a[15], group: a[16] }));
       R.movesObj = R.moves.map(a => ({ date: a[0], type: a[1], code: a[2], name: a[3], qty: a[4], unitCost: a[5], total: a[6], reason: a[7] }));
-      const doc = BUILD[state.type](R);
+      doc = BUILD[state.type](R);
+      }
       out.innerHTML = `<div class="rbar"><b>${esc(doc.title)}</b><span class="grow"></span>
           <button class="btn green" id="xPdf">🖨️ พิมพ์ / บันทึก PDF</button>
           <button class="btn blue" id="xWord">📝 ดาวน์โหลด Word</button>
@@ -107,6 +117,33 @@
 
   /* ---------------- เอกสารแต่ละแบบ ---------------- */
   const BUILD = {
+    async register() {
+      const F = await call('finInit');
+      const st = S.settings;
+      const rows = sortMembers(F.rows.filter(r => r.shares || r.savings || r.dividend || r.status === 'ปกติ'));
+      const t = { shares: 0, shareValue: 0, savings: 0, dividend: 0 };
+      const body = rows.map((r, i) => { Object.keys(t).forEach(k => { t[k] += num(r[k]); });
+        return `<tr><td class="c">${i + 1}</td><td class="c">${esc(r.id)}</td><td>${esc(r.name)}</td><td class="c">${esc(r.class || '')}</td><td class="n">${int(r.shares)}</td><td class="n">${money(r.shareValue)}</td><td class="n">${money(r.savings)}</td><td class="n">${money(r.dividend)}</td><td class="c">${r.status === 'ปกติ' ? '' : esc(r.status)}</td></tr>`; }).join('');
+      const html = `<div class="page">${head(st, 'ทะเบียนหุ้นและเงินออมของสมาชิก', longDate(ymd()) + (F.sharePrice ? ` · ราคาหุ้นละ ${money(F.sharePrice)} บาท` : ''))}
+        <table class="g small"><tr><th>ที่</th><th>เลขที่สมาชิก</th><th>ชื่อ–สกุล</th><th>ชั้น</th><th>จำนวนหุ้น</th><th>มูลค่าหุ้น (บาท)</th><th>เงินออม (บาท)</th><th>ปันผลค้างจ่าย</th><th>หมายเหตุ</th></tr>${body}
+        <tr><td colspan="4" class="b c">รวม</td><td class="n b">${int(t.shares)}</td><td class="n b">${money(t.shareValue)}</td><td class="n b">${money(t.savings)}</td><td class="n b">${money(t.dividend)}</td><td></td></tr></table>
+        ${sigBlock([['', 'เหรัญญิก'], [st.teacherName, 'ครูผู้ดูแลสหกรณ์'], [st.directorName, 'ผู้อำนวยการโรงเรียน']])}</div>`;
+      return { title: 'ทะเบียนหุ้นและเงินออม ' + shortDate(ymd()), html, empty: !rows.length, file: 'ทะเบียนหุ้นเงินออม_' + ymd(), xls: html };
+    },
+    async dividend() {
+      const dv = (S.dividends || []).find(d => String(d.year) === (state.divYear || String((S.dividends[0] || {}).year)));
+      if (!dv) throw new Error('ยังไม่ได้คิดปันผล ไปที่เมนู หุ้นและเงินออม > ปันผล');
+      const P = await call('divPreview', { year: dv.year, rate: dv.rate, cutoff: dv.cutoff });
+      const st = S.settings;
+      const lines = sortMembers(P.lines.map(l => Object.assign({ id: l.memberId }, l)));
+      const body = lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td class="c">${esc(l.memberId)}</td><td>${esc(l.name)}</td><td class="c">${esc(l.class || '')}</td><td class="n">${int(l.shares)}</td><td class="n">${money(l.value)}</td><td class="n b">${int(l.amount) || '0'}</td><td></td></tr>`).join('');
+      const html = `<div class="page">${head(st, 'ตารางการจ่ายเงินปันผลตามหุ้น ปีบัญชี ' + dv.year, `อัตราร้อยละ ${dv.rate} ของมูลค่าหุ้น ณ ${longDate(dv.cutoff).replace('วันที่ ', 'วันที่ ')} · ปัดเศษสตางค์ทิ้ง`)}
+        <table class="g small"><tr><th>ที่</th><th>เลขที่สมาชิก</th><th>ชื่อ–สกุล</th><th>ชั้น</th><th>จำนวนหุ้น</th><th>มูลค่าหุ้น (บาท)</th><th>ปันผล (บาท)</th><th>ลายมือชื่อผู้รับ</th></tr>${body}
+        <tr><td colspan="4" class="b c">รวม</td><td class="n b">${int(P.totalShares)}</td><td class="n b">${money(P.totalValue)}</td><td class="n b">${int(P.total)}</td><td></td></tr></table>
+        <div class="note">ปันผลสะสมเป็นยอดค้างจ่าย และจ่ายเป็นเงินสดเมื่อสมาชิกจบชั้น ป.6 หรือย้ายโรงเรียน</div>
+        ${sigBlock([['', 'เหรัญญิก'], [st.teacherName, 'ครูผู้ดูแลสหกรณ์'], [st.directorName, 'ผู้อำนวยการโรงเรียน']])}</div>`;
+      return { title: 'ตารางปันผล ปี ' + dv.year, html, empty: !lines.length, file: 'ปันผล_' + dv.year, xls: html };
+    },
     cashsale(R) {
       const st = R.settings, d = R.from;
       const day = R.days.find(x => x.date === d) || {};
@@ -193,7 +230,8 @@
         <tr>${CATS.map(c => `<th>${c}</th>`).join('')}${CATS.map(c => `<th>${c}</th>`).join('')}</tr>
         ${rows || '<tr><td colspan="13" class="c">ไม่มีรายการ</td></tr>'}
         <tr><td class="b">รวม</td>${CATS.map(c => `<td class="n b">${money(tot.M[c])}</td>`).join('')}${CATS.map(c => `<td class="n b">${money(tot.L[c])}</td>`).join('')}<td class="n b">${money(tot.amount)}</td><td class="n b">${money(tot.buy)}</td><td class="n b">${money(tot.cost)}</td><td class="n b">${money(tot.profit - tot.loss)}</td></tr></table>
-        <div class="note">* กำไรขั้นต้น = ยอดขาย − ต้นทุนขาย − มูลค่าของเสียหาย (${money(tot.loss) || '0.00'} บาท) · สรุปจากการขายและการรับสินค้าในระบบ ยังไม่รวมหุ้น เงินออม และฝาก–ถอนธนาคาร (มาในชุดที่ 2)</div>
+        <div class="note">* กำไรขั้นต้น = ยอดขาย − ต้นทุนขาย − มูลค่าของเสียหาย (${money(tot.loss) || '0.00'} บาท)</div>
+        ${finTable(R, yearMode)}
         ${sigBlock([['', 'ผู้จัดทำ'], [st.teacherName, 'ครูผู้ดูแลสหกรณ์'], [st.directorName, 'ผู้อำนวยการโรงเรียน']])}</div>`;
       return { title: 'สรุปรับ–จ่าย' + label + ' ' + sub.replace(/^วันที่ /, ''), html, landscape: true, empty: !keys.length, file: 'สรุปรับจ่าย_' + R.from, xls: html };
     },
@@ -271,6 +309,27 @@
   };
 
   /* ---------------- ส่งออก ---------------- */
+  // ตารางเงินสดจากหุ้น เงินออม ปันผล ในรายงานรับ–จ่าย
+  function finTable(R, yearMode) {
+    const g = {};
+    (R.fin || []).forEach(d => {
+      const k = yearMode ? d.date.slice(0, 7) : d.date;
+      const a = g[k] || (g[k] = { shareIn: 0, shareOut: 0, savIn: 0, savOut: 0, divPaid: 0 });
+      Object.keys(a).forEach(x => { a[x] += num(d[x]); });
+    });
+    const keys = Object.keys(g).sort();
+    const t = { shareIn: 0, shareOut: 0, savIn: 0, savOut: 0, divPaid: 0 };
+    const rows = keys.map(k => {
+      const a = g[k]; Object.keys(t).forEach(x => { t[x] += a[x]; });
+      const lbl = yearMode ? MONTHS[Number(k.slice(5)) - 1] + ' ' + be(k.slice(0, 4)) : shortDate(k);
+      return `<tr><td>${lbl}</td><td class="n">${money(a.shareIn)}</td><td class="n">${money(a.savIn)}</td><td class="n">${money(a.shareOut)}</td><td class="n">${money(a.savOut)}</td><td class="n">${money(a.divPaid)}</td><td class="n b">${money(a.shareIn + a.savIn - a.shareOut - a.savOut - a.divPaid)}</td></tr>`;
+    }).join('');
+    return `<div class="b" style="margin-top:10pt">เงินสดจากหุ้น เงินออม และปันผล</div>
+      <table class="g small"><tr><th>${yearMode ? 'เดือน' : 'วันที่'}</th><th>รับ: ค่าหุ้น</th><th>รับ: เงินฝาก</th><th>จ่าย: คืนค่าหุ้น</th><th>จ่าย: ถอนเงินฝาก</th><th>จ่าย: ปันผล</th><th>รับ(จ่าย) สุทธิ</th></tr>
+      ${rows || '<tr><td colspan="7" class="c">ไม่มีรายการ</td></tr>'}
+      <tr><td class="b">รวม</td><td class="n b">${money(t.shareIn)}</td><td class="n b">${money(t.savIn)}</td><td class="n b">${money(t.shareOut)}</td><td class="n b">${money(t.savOut)}</td><td class="n b">${money(t.divPaid)}</td><td class="n b">${money(t.shareIn + t.savIn - t.shareOut - t.savOut - t.divPaid)}</td></tr></table>`;
+  }
+
   function printDoc(doc) {
     const w = window.open('', '_blank');
     if (!w) return alertErr(new Error('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ ให้อนุญาตป๊อปอัปของเว็บนี้'));
@@ -297,5 +356,5 @@
     download(doc.file + '.xls', 'application/vnd.ms-excel', `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"><style>${DOC_CSS}</style></head><body><div class="doc">${doc.xls}</div></body></html>`);
   }
 
-  window.CoopReports = { render, BUILD, _state: () => state };
+  window.CoopReports = { render, BUILD, _state: () => state, printDoc, excelDoc, wordDoc, head, sigBlock, longDate, shortDate, money, int };
 })();

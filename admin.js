@@ -67,7 +67,7 @@
   function go(t) {
     tab = t;
     $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-    const fn = { dash, days, reports, products, receive, writeoff, members, staff, settings, wipe }[t];
+    const fn = { dash, days, reports, products, receive, writeoff, members, staff, finance, settings, wipe }[t];
     $('content').innerHTML = '<p class="muted">กำลังโหลด…</p>';
     Promise.resolve(fn()).catch(alertErr);
   }
@@ -637,6 +637,280 @@
     }
   }
 
+  /* ---------------- หุ้น เงินออม ปันผล ---------------- */
+  let F = null, finTab = 'members', finQ = '', finClass = '';
+  const R$ = () => window.CoopReports;
+  const money2 = v => Number(v || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const ACC_ICON = { 'หุ้น': '📈', 'เงินออม': '🐷', 'ปันผล': '🎁' };
+
+  function bahtText(n) {
+    n = Math.round(Number(n || 0) * 100) / 100;
+    if (!n) return 'ศูนย์บาทถ้วน';
+    const D = ['', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'], P = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+    const read = x => {
+      if (!x) return '';
+      if (x >= 1000000) return read(Math.floor(x / 1000000)) + 'ล้าน' + read(x % 1000000);
+      const s = String(x); let out = '';
+      for (let i = 0; i < s.length; i++) {
+        const d = Number(s[i]), pos = s.length - i - 1;
+        if (!d) continue;
+        if (pos === 0 && d === 1 && s.length > 1) out += 'เอ็ด';
+        else if (pos === 1 && d === 2) out += 'ยี่';
+        else if (pos === 1 && d === 1) out += '';
+        else out += D[d];
+        out += P[pos];
+      }
+      return out;
+    };
+    const b = Math.floor(n), st = Math.round((n - b) * 100);
+    return (b ? read(b) + 'บาท' : '') + (st ? read(st) + 'สตางค์' : 'ถ้วน');
+  }
+
+  async function finance() {
+    F = await call('finInit');
+    const T = F.rows.reduce((a, r) => { a.shares += r.shares; a.value += r.shareValue; a.sav += r.savings; a.div += r.dividend; if (r.shares || r.savings) a.n++; return a; }, { shares: 0, value: 0, sav: 0, div: 0, n: 0 });
+    const kpi = (icon, cls, k, v, s) => `<div class="kpi ${cls}"><div class="ki">${icon}</div><div><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div></div>`;
+    $('content').innerHTML = `<h2 class="page">🏦 หุ้นและเงินออม</h2>
+      ${F.sharePrice ? '' : `<div class="card wbanner">⚠️ ยังไม่ได้ตั้ง<b>ราคาหุ้น</b> ไปที่ ⚙️ ตั้งค่า > ราคาหุ้นละ (บาท) ก่อนบันทึกหุ้น</div>`}
+      <div class="kpis">
+        ${kpi('📈', 'k1', 'หุ้นทั้งหมด', T.shares.toLocaleString('th-TH') + ' หุ้น', baht(T.value) + (F.sharePrice ? ` · หุ้นละ ${baht(F.sharePrice)}` : ''))}
+        ${kpi('🐷', 'k2', 'เงินออมทั้งหมด', baht(T.sav), T.n + ' คนมีบัญชี')}
+        ${kpi('🎁', 'k3', 'ปันผลค้างจ่าย', baht(T.div), 'จ่ายเมื่อจบ ป.6 / ย้าย')}
+        ${kpi('💵', 'k4', 'เงินสดวันนี้', baht(F.today.in - F.today.out), `รับ ${baht(F.today.in)} · จ่าย ${baht(F.today.out)}`)}
+      </div>
+      <div class="seg" style="margin:4px 0 12px">${[['members', '👥 สมาชิก'], ['recent', '🧾 รายการล่าสุด'], ['dividend', '🎁 ปันผล'], ['import', '📥 นำเข้ายอดยกมา']].map(([k, l]) => `<button data-ft="${k}" class="${finTab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div id="finBody"></div>`;
+    $('content').querySelectorAll('[data-ft]').forEach(b => b.onclick = () => { finTab = b.dataset.ft; finance(); });
+    ({ members: finMembers, recent: finRecent, dividend: finDividend, import: finImport })[finTab]();
+  }
+
+  function finMembers() {
+    const classes = [...new Set(F.rows.map(r => r.class).filter(Boolean))].sort((a, b) => Coop.classRank(a) - Coop.classRank(b));
+    const draw = () => {
+      const q = finQ.trim().toLowerCase();
+      const list = sortMembers(F.rows.filter(r => (!finClass || r.class === finClass) && (!q || r.id.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)) && (r.status === 'ปกติ' || r.shares || r.savings || r.dividend)));
+      $('finTbl').innerHTML = `<tr><th>เลขที่</th><th>ชื่อ–สกุล</th><th>ชั้น</th><th class="r">หุ้น</th><th class="r">เงินออม</th><th class="r">ปันผลค้าง</th><th></th></tr>` +
+        (list.map(r => `<tr><td>${esc(r.id)}</td><td>${esc(r.name)}${r.status !== 'ปกติ' ? ` <span class="tag yellow">${esc(r.status)}</span>` : ''}</td><td>${esc(r.class || '')}</td>
+          <td class="r">${r.shares ? r.shares.toLocaleString('th-TH') + ' <span class="small muted">(' + money2(r.shareValue) + ')</span>' : '-'}</td>
+          <td class="r">${r.savings ? money2(r.savings) : '-'}</td><td class="r">${r.dividend ? money2(r.dividend) : '-'}</td>
+          <td class="r nowrap">${can() && r.status === 'ปกติ' ? `<button class="btn sm green" data-q="ฝาก" data-m="${esc(r.id)}">ฝาก</button> <button class="btn sm purple" data-q="ซื้อหุ้น" data-m="${esc(r.id)}">หุ้น</button> ` : ''}<button class="btn sm" data-open="${esc(r.id)}">📒 บัญชี</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">ไม่พบสมาชิก</td></tr>');
+      $('finTbl').querySelectorAll('[data-open]').forEach(b => b.onclick = () => finMember(b.dataset.open));
+      $('finTbl').querySelectorAll('[data-q]').forEach(b => b.onclick = () => finDo(b.dataset.m, b.dataset.q === 'ฝาก' ? 'เงินออม' : 'หุ้น', b.dataset.q));
+    };
+    $('finBody').innerHTML = `<div class="card"><div class="row wrap">
+        <input type="search" id="finQ" placeholder="🔍 ค้นหาเลขที่หรือชื่อ" value="${esc(finQ)}" style="max-width:280px">
+        <select id="finClass" style="max-width:160px"><option value="">ทุกชั้น</option>${classes.map(c => `<option ${c === finClass ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+        <span class="grow"></span><button class="btn" id="finPrintReg">🖨️ พิมพ์ทะเบียน</button></div>
+      <div style="overflow:auto"><table class="t" id="finTbl" style="margin-top:10px"></table></div></div>`;
+    $('finQ').oninput = e => { finQ = e.target.value; draw(); };
+    $('finClass').onchange = e => { finClass = e.target.value; draw(); };
+    $('finPrintReg').onclick = async () => { try { const d = await R$().BUILD.register(); R$().printDoc(d); } catch (e) { alertErr(e); } };
+    draw();
+  }
+
+  async function finDo(memberId, account, type) {
+    const r = F.rows.find(x => x.id === memberId) || {};
+    const isShare = account === 'หุ้น';
+    if (isShare && !F.sharePrice) return toast('ตั้งราคาหุ้นในหน้าตั้งค่าก่อน', 'warning');
+    const bal = isShare ? `มีอยู่ ${r.shares || 0} หุ้น (${money2(r.shareValue)} บาท)` : account === 'เงินออม' ? `คงเหลือ ${money2(r.savings)} บาท` : `ค้างจ่าย ${money2(r.dividend)} บาท`;
+    const { value, isConfirmed } = await Swal.fire({
+      title: `${ACC_ICON[account]} ${type}`,
+      html: `<div style="text-align:left"><b>${esc(r.id)} ${esc(r.name)}</b> <span class="muted">${esc(r.class || '')}</span><br><span class="small muted">${bal}</span>
+        <label class="f" style="margin-top:10px">${isShare ? 'จำนวนหุ้น' : 'จำนวนเงิน (บาท)'}</label>
+        <input type="number" id="fdAmt" class="swal2-input" style="margin:0;width:100%" min="0" step="${isShare ? 1 : 'any'}" inputmode="decimal">
+        <div id="fdCalc" class="small" style="margin-top:6px;min-height:18px"></div>
+        <label class="f" style="margin-top:8px">หมายเหตุ (ถ้ามี)</label><input type="text" id="fdNote" class="swal2-input" style="margin:0;width:100%"></div>`,
+      showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', focusConfirm: false,
+      didOpen: () => {
+        const el = document.getElementById('fdAmt'); el.focus();
+        el.oninput = () => { const v = Number(el.value || 0); document.getElementById('fdCalc').textContent = isShare ? (v ? `= ${money2(v * F.sharePrice)} บาท (${bahtText(v * F.sharePrice)})` : '') : (v ? bahtText(v) : ''); };
+      },
+      preConfirm: () => {
+        const v = Number(document.getElementById('fdAmt').value || 0);
+        if (!(v > 0)) return Swal.showValidationMessage('กรอกจำนวนให้ถูกต้อง');
+        if (isShare && Math.floor(v) !== v) return Swal.showValidationMessage('จำนวนหุ้นต้องเป็นจำนวนเต็ม');
+        return { v, note: document.getElementById('fdNote').value };
+      },
+    });
+    if (!isConfirmed) return;
+    let res; try { res = await save('finTx', { memberId, account, type, shares: isShare ? value.v : 0, amount: isShare ? 0 : value.v, note: value.note }); } catch (e) { return; }
+    await finReceiptAsk([res.tx]);
+    if ($('finStmt')) finMember(memberId); else finance();
+  }
+
+  async function finReceiptAsk(txs, title) {
+    const sum = txs.reduce((a, t) => a + Math.abs(Number(t.amount)), 0);
+    const c = await Swal.fire({ icon: 'success', title: title || 'บันทึกแล้ว', html: `เลขที่ ${txs.map(t => '<b>' + esc(t.id) + '</b>').join(', ')}<br>จำนวนเงิน ${money2(sum)} บาท`, showCancelButton: true, confirmButtonText: '🖨️ พิมพ์ใบเสร็จ', cancelButtonText: 'ปิด' });
+    if (c.isConfirmed) finReceipt(txs);
+  }
+
+  function finReceipt(txs) {
+    const st = S.settings, R = R$();
+    const one = (copy) => `<div style="border:1px solid #000;padding:10pt 14pt;margin-bottom:10pt">
+      ${R.head(st, txs.length > 1 ? 'ใบสำคัญรับ–จ่ายเงิน (ปิดบัญชีสมาชิก)' : (Number(txs[0].amount) >= 0 ? 'ใบเสร็จรับเงิน' : 'ใบสำคัญจ่ายเงิน'), '')}
+      <div style="display:flex;justify-content:space-between"><span>เลขที่ ${txs.map(t => esc(t.id)).join(', ')}</span><span>${R.longDate(txs[0].date)} เวลา ${esc(String(txs[0].time).slice(0, 5))} น.</span></div>
+      <div>สมาชิกเลขที่ <b>${esc(txs[0].memberId)}</b> ชื่อ <b>${esc(txs[0].memberName)}</b></div>
+      <table class="g" style="margin-top:6pt"><tr><th>รายการ</th><th>จำนวน</th><th>รับ (บาท)</th><th>จ่าย (บาท)</th><th>คงเหลือ</th></tr>
+      ${txs.map(t => `<tr><td>${esc(t.account)}: ${esc(t.type)}${t.note ? ' <span class="note">' + esc(t.note) + '</span>' : ''}</td><td class="c">${t.account === 'หุ้น' ? Math.abs(t.shares) + ' หุ้น' : ''}</td>
+        <td class="n">${Number(t.amount) > 0 ? money2(t.amount) : ''}</td><td class="n">${Number(t.amount) < 0 ? money2(-t.amount) : ''}</td><td class="n">${t.account === 'หุ้น' ? t.sharesBal + ' หุ้น' : money2(t.balance)}</td></tr>`).join('')}
+      </table>
+      <div style="margin-top:4pt">(${bahtText(Math.abs(txs.reduce((a, t) => a + Number(t.amount), 0)))})</div>
+      ${R.sigBlock([[txs[0].memberName, Number(txs[0].amount) >= 0 ? 'ผู้ฝาก / ผู้ชำระเงิน' : 'ผู้รับเงิน'], ['', 'เหรัญญิก'], [st.teacherName, 'ครูผู้ดูแลสหกรณ์']])}
+      <div class="note" style="text-align:right">${copy}</div></div>`;
+    R.printDoc({ file: 'ใบเสร็จ_' + txs[0].id, html: one('ต้นฉบับ (สมาชิก)') + one('สำเนา (สหกรณ์)') });
+  }
+
+  async function finMember(id) {
+    const d = await call('finStatement', { memberId: id });
+    const m = d.member, s = d.sum, active = (m.status || 'ปกติ') === 'ปกติ';
+    const btn = (acc, type, cls, label) => `<button class="btn ${cls}" data-do="${type}" data-acc="${acc}">${label}</button>`;
+    $('content').innerHTML = `<div class="row"><button class="btn" id="fmBack">← กลับ</button><span class="grow"></span><button class="btn" id="fmPrint">🖨️ พิมพ์สมุดบัญชี</button></div>
+      <h2 class="page" style="margin-top:10px">📒 ${esc(m.id)} ${esc(m.name)} <span class="muted small">${esc(m.class || '')}${active ? '' : ' · ' + esc(m.status)}</span></h2>
+      <div class="kpis">
+        <div class="kpi k1"><div class="ki">📈</div><div><div class="k">หุ้น</div><div class="v">${s.shares.toLocaleString('th-TH')} หุ้น</div><div class="s">${baht(s.shareValue)}</div></div></div>
+        <div class="kpi k2"><div class="ki">🐷</div><div><div class="k">เงินออม</div><div class="v">${baht(s.savings)}</div><div class="s">ถอนได้ไม่เกินยอดนี้</div></div></div>
+        <div class="kpi k3"><div class="ki">🎁</div><div><div class="k">ปันผลค้างจ่าย</div><div class="v">${baht(s.dividend)}</div><div class="s">&nbsp;</div></div></div>
+      </div>
+      ${can() && active ? `<div class="card"><div class="row wrap">
+        ${btn('เงินออม', 'ฝาก', 'green', '🐷 ฝากเงิน')}${btn('เงินออม', 'ถอน', 'red', '💸 ถอนเงิน')}
+        ${btn('หุ้น', 'ซื้อหุ้น', 'purple', '📈 ซื้อหุ้น')}${btn('หุ้น', 'คืนหุ้น', '', '↩️ คืนหุ้น')}${btn('ปันผล', 'จ่ายปันผล', '', '🎁 จ่ายปันผล')}
+        <span class="grow"></span><button class="btn red" id="fmClose">🎓 ปิดบัญชี (จบ ป.6 / ย้าย / ลาออก)</button></div></div>` : ''}
+      <div class="card"><h2>รายการเคลื่อนไหว</h2><div style="overflow:auto"><table class="t" id="finStmt">
+        <tr><th>วันที่</th><th>เลขที่</th><th>บัญชี</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th class="r">คงเหลือ</th><th>ผู้บันทึก</th><th></th></tr>
+        ${d.tx.slice().reverse().map(t => `<tr class="${t.status ? 'muted' : ''}"><td class="nowrap">${thaiDate(t.date)}</td><td class="nowrap">${esc(t.id)}</td><td>${ACC_ICON[t.account] || ''} ${esc(t.account)}</td>
+          <td>${esc(t.type)}${t.account === 'หุ้น' && t.shares ? ` ${Math.abs(t.shares)} หุ้น` : ''}${t.note ? `<br><span class="small muted">${esc(t.note)}</span>` : ''}${t.status ? ` <span class="tag red">${esc(t.status)}</span>` : ''}</td>
+          <td class="r">${Number(t.amount) > 0 ? money2(t.amount) : ''}</td><td class="r">${Number(t.amount) < 0 ? money2(-t.amount) : ''}</td>
+          <td class="r nowrap">${t.account === 'หุ้น' ? t.sharesBal + ' หุ้น' : money2(t.balance)}</td><td class="small">${esc(String(t.by).split('@')[0])}</td>
+          <td class="nowrap"><button class="btn sm" data-rc="${esc(t.id)}">🧾</button>${can() && !t.status && t.type !== 'กลับรายการ' ? ` <button class="btn sm red" data-rv="${esc(t.id)}">กลับรายการ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">ยังไม่มีรายการ</td></tr>'}
+      </table></div><p class="small muted">รายการที่บันทึกแล้วลบไม่ได้ ถ้าบันทึกผิดให้กด "กลับรายการ" พร้อมเหตุผล ระบบจะสร้างรายการหักล้างให้</p></div>`;
+    $('fmBack').onclick = () => finance();
+    $('fmPrint').onclick = () => finPassbook(d);
+    $('content').querySelectorAll('[data-do]').forEach(b => b.onclick = () => finDo(m.id, b.dataset.acc, b.dataset.do));
+    $('content').querySelectorAll('[data-rc]').forEach(b => b.onclick = () => finReceipt([d.tx.find(t => t.id === b.dataset.rc)]));
+    $('content').querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => {
+      const t = d.tx.find(x => x.id === b.dataset.rv);
+      const { value: reason } = await Swal.fire({ icon: 'warning', title: 'กลับรายการ ' + t.id, html: `${esc(t.account)}: ${esc(t.type)} ${money2(Math.abs(t.amount))} บาท<br><span class="small muted">ระบบจะสร้างรายการหักล้าง รายการเดิมยังอยู่เป็นหลักฐาน</span>`, input: 'text', inputPlaceholder: 'เหตุผล เช่น กรอกจำนวนผิด', showCancelButton: true, confirmButtonText: 'กลับรายการ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828', preConfirm: v => (String(v || '').trim() ? v : Swal.showValidationMessage('ต้องระบุเหตุผล')) });
+      if (!reason) return;
+      try { await save('finReverse', { id: t.id, reason }, 'กลับรายการแล้ว'); } catch (e) { return; }
+      finMember(m.id);
+    });
+    if ($('fmClose')) $('fmClose').onclick = async () => {
+      const pay = s.shareValue + s.savings + s.dividend;
+      const { value: status } = await Swal.fire({
+        icon: 'warning', title: 'ปิดบัญชีสมาชิก', html: `<div style="text-align:left"><b>${esc(m.id)} ${esc(m.name)}</b><ul style="margin:8px 0;padding-left:20px">
+          <li>คืนค่าหุ้น ${s.shares} หุ้น = ${money2(s.shareValue)} บาท</li><li>ถอนเงินออมทั้งหมด ${money2(s.savings)} บาท</li><li>จ่ายปันผลค้างจ่าย ${money2(s.dividend)} บาท</li></ul>
+          <b>รวมจ่ายเงินสดให้สมาชิก ${money2(pay)} บาท</b><br><span class="small muted">(${bahtText(pay)})</span><label class="f" style="margin-top:10px">สถานะหลังปิดบัญชี</label></div>`,
+        input: 'select', inputOptions: { 'จบการศึกษา': 'จบการศึกษา', 'ย้ายโรงเรียน': 'ย้ายโรงเรียน', 'ลาออก': 'ลาออก' }, showCancelButton: true, confirmButtonText: 'ยืนยันปิดบัญชี', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828',
+      });
+      if (!status) return;
+      let r; try { r = await save('finClose', { memberId: m.id, status }); } catch (e) { return; }
+      if (r.tx.length) await finReceiptAsk(r.tx, 'ปิดบัญชีแล้ว จ่ายเงิน ' + money2(r.pay) + ' บาท');
+      await reload(); finMember(m.id);
+    };
+  }
+
+  function finPassbook(d) {
+    const st = S.settings, R = R$(), m = d.member;
+    const rows = d.tx.map(t => `<tr><td class="c">${R.shortDate(t.date)}</td><td class="c">${esc(t.id)}</td><td>${esc(t.account)}: ${esc(t.type)}${t.account === 'หุ้น' && t.shares ? ' ' + Math.abs(t.shares) + ' หุ้น' : ''}${t.status ? ' (ถูกกลับรายการ)' : ''}</td>
+      <td class="n">${Number(t.amount) > 0 ? money2(t.amount) : ''}</td><td class="n">${Number(t.amount) < 0 ? money2(-t.amount) : ''}</td><td class="n">${t.account === 'หุ้น' ? t.sharesBal + ' หุ้น / ' + money2(t.balance) : money2(t.balance)}</td><td></td></tr>`).join('');
+    R.printDoc({ file: 'สมุดบัญชี_' + m.id, html: `<div class="page">${R.head(st, 'สมุดบัญชีหุ้นและเงินออมของสมาชิก', `เลขที่สมาชิก ${esc(m.id)} · ${esc(m.name)} · ชั้น ${esc(m.class || '-')}`)}
+      <table class="g small"><tr><th>วันที่</th><th>เลขที่</th><th>รายการ</th><th>รับ (บาท)</th><th>จ่าย (บาท)</th><th>คงเหลือ</th><th>ผู้รับรอง</th></tr>${rows || '<tr><td colspan="7" class="c">ยังไม่มีรายการ</td></tr>'}</table>
+      <div style="margin-top:8pt">ยอดคงเหลือ ณ ${R.longDate(ymd()).replace('วันที่ ', '')}: หุ้น ${d.sum.shares} หุ้น (${money2(d.sum.shareValue)} บาท) · เงินออม ${money2(d.sum.savings)} บาท · ปันผลค้างจ่าย ${money2(d.sum.dividend)} บาท</div>
+      ${R.sigBlock([['', 'เหรัญญิก'], [st.teacherName, 'ครูผู้ดูแลสหกรณ์']])}</div>` });
+  }
+
+  function finRecent() {
+    $('finBody').innerHTML = `<div class="card"><h2>150 รายการล่าสุด</h2><div style="overflow:auto"><table class="t">
+      <tr><th>วันที่ เวลา</th><th>เลขที่</th><th>สมาชิก</th><th>รายการ</th><th class="r">รับ</th><th class="r">จ่าย</th><th>ผู้บันทึก</th></tr>
+      ${F.recent.map(t => `<tr class="${t.status ? 'muted' : ''}"><td class="nowrap">${thaiDate(t.date)} ${esc(String(t.time).slice(0, 5))}</td><td>${esc(t.id)}</td>
+        <td><a href="#" data-open="${esc(t.memberId)}">${esc(t.memberId)} ${esc(t.memberName)}</a></td><td>${ACC_ICON[t.account] || ''} ${esc(t.type)}${t.status ? ' <span class="tag red">ถูกกลับ</span>' : ''}</td>
+        <td class="r">${Number(t.amount) > 0 ? money2(t.amount) : ''}</td><td class="r">${Number(t.amount) < 0 ? money2(-t.amount) : ''}</td><td class="small">${esc(String(t.by).split('@')[0])}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีรายการ</td></tr>'}
+      </table></div></div>`;
+    $('finBody').querySelectorAll('[data-open]').forEach(a => a.onclick = e => { e.preventDefault(); finMember(a.dataset.open); });
+  }
+
+  function finDividend() {
+    const st = S.settings, today = ymd();
+    const ye = /^\d{2}-\d{2}$/.test(st.yearEnd || '') ? st.yearEnd : '03-31';
+    let endY = Number(today.slice(0, 4)); if (today.slice(5) > ye) endY++;
+    const lastEnd = (today.slice(5) > ye ? endY - 1 : endY - 1) + '-' + ye;   // วันปิดปีบัญชีที่ผ่านมาล่าสุด
+    const defCut = today >= endY + '-' + ye ? endY + '-' + ye : lastEnd;
+    const defYear = Number(defCut.slice(0, 4)) + 543;
+    const owner = S.me.role === 'owner';
+    $('finBody').innerHTML = `<div class="card"><h2>คิดปันผลประจำปี</h2>
+        <p class="small muted" style="margin-top:0">ปันผลคิดจากมูลค่าหุ้นของสมาชิก ณ วันปิดปีบัญชี × อัตราร้อยละ แล้วปัดเศษสตางค์ทิ้ง ยอดปันผลจะสะสมเป็น "ค้างจ่าย" และจ่ายเป็นเงินสดตอนปิดบัญชี (จบ ป.6 / ย้าย)</p>
+        <div class="row wrap">
+          <div><label class="f">ปีบัญชี (พ.ศ.)</label><input type="number" id="dvYear" value="${defYear}" style="width:120px"></div>
+          <div><label class="f">อัตราปันผล (%)</label><input type="number" id="dvRate" step="any" min="0" placeholder="เช่น 5" style="width:120px"></div>
+          <div><label class="f">ยอดหุ้น ณ วันที่</label><input type="date" id="dvCut" value="${defCut}"></div>
+          <div style="align-self:flex-end"><button class="btn purple" id="dvCalc">🧮 คำนวณ</button></div></div>
+        <div id="dvOut"></div></div>
+      <div class="card"><h2>ปันผลที่คิดไปแล้ว</h2><table class="t"><tr><th>ปีบัญชี</th><th class="r">อัตรา</th><th>ยอดหุ้น ณ</th><th class="r">สมาชิก</th><th class="r">ปันผลรวม</th><th>ผู้บันทึก</th></tr>
+        ${F.dividends.map(x => `<tr><td>${esc(x.year)}</td><td class="r">${x.rate}%</td><td>${thaiDate(x.cutoff)}</td><td class="r">${x.members}</td><td class="r">${baht(x.total)}</td><td class="small">${esc(String(x.by).split('@')[0])} · ${esc(x.at)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ยังไม่มี</td></tr>'}</table></div>`;
+    $('dvCalc').onclick = async () => {
+      const req = { year: $('dvYear').value, rate: $('dvRate').value, cutoff: $('dvCut').value };
+      let P; try { busy('กำลังคำนวณ…'); P = await call('divPreview', req); Swal.close(); } catch (e) { Swal.close(); return alertErr(e); }
+      const lines = sortMembers(P.lines.map(l => Object.assign({ id: l.memberId }, l)));
+      $('dvOut').innerHTML = `<div class="rbar" style="margin-top:12px"><b>ปี ${esc(P.year)} · ${P.rate}% · สมาชิก ${lines.length} คน · หุ้นรวม ${P.totalShares.toLocaleString('th-TH')} หุ้น · ปันผลรวม ${baht(P.total)}</b><span class="grow"></span>
+          ${P.done ? '<span class="tag green">ปีนี้คิดแล้ว</span>' : !lines.length ? '' : owner ? '<button class="btn green" id="dvSave">✅ บันทึกปันผลปีนี้</button>' : '<span class="small muted">แอดมินหลักเป็นผู้บันทึก</span>'}</div>
+        <div style="overflow:auto;max-height:420px"><table class="t"><tr><th>เลขที่</th><th>ชื่อ</th><th>ชั้น</th><th class="r">หุ้น</th><th class="r">มูลค่าหุ้น</th><th class="r">ปันผล (บาท)</th></tr>
+        ${lines.map(l => `<tr><td>${esc(l.memberId)}</td><td>${esc(l.name)}</td><td>${esc(l.class || '')}</td><td class="r">${l.shares}</td><td class="r">${money2(l.value)}</td><td class="r b">${l.amount}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีสมาชิกที่ถือหุ้น ณ วันที่นี้</td></tr>'}</table></div>`;
+      if ($('dvSave')) $('dvSave').onclick = async () => {
+        const c = await Swal.fire({ icon: 'question', title: `บันทึกปันผลปี ${P.year}?`, html: `อัตรา ${P.rate}% · รวม ${baht(P.total)} ให้สมาชิก ${lines.length} คน<br><span class="small muted">บันทึกได้ปีละครั้ง ยอดจะเข้าเป็นปันผลค้างจ่ายของแต่ละคน</span>`, showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก' });
+        if (!c.isConfirmed) return;
+        try { await save('divSave', req, 'บันทึกปันผลแล้ว'); } catch (e) { return; }
+        await reload(); finance();
+      };
+    };
+  }
+
+  function finImport() {
+    $('finBody').innerHTML = `<div class="card"><h2>นำเข้ายอดยกมา (หุ้น · เงินออม · ปันผลค้างจ่าย)</h2>
+      <ol class="small" style="margin-top:0;padding-left:20px;line-height:1.8">
+        <li>กด <b>ดาวน์โหลดแบบฟอร์ม</b> จะได้ไฟล์ Excel ที่มีรายชื่อสมาชิกครบทุกคนแล้ว</li>
+        <li>ส่งให้ครูผู้ดูแลกรอกช่อง <b>จำนวนหุ้น</b> · <b>เงินออม (บาท)</b> · <b>ปันผลค้างจ่าย (บาท)</b> คนไหนไม่มีเว้นว่าง</li>
+        <li>เปิดไฟล์ที่กรอกแล้ว เลือกตั้งแต่หัวตารางจนแถวสุดท้าย กด Ctrl+C แล้ววางในช่องด้านล่าง (Ctrl+V)</li>
+        <li>กด <b>ตรวจสอบ</b> ดูยอดรวมให้ตรงกับเอกสารเดิม แล้วกด <b>นำเข้า</b> · นำเข้าซ้ำคนเดิมไม่ได้ (กันยอดเบิ้ล)</li></ol>
+      <div class="row wrap"><button class="btn blue" id="imTpl">📊 ดาวน์โหลดแบบฟอร์ม Excel</button></div>
+      <textarea id="imText" rows="8" style="width:100%;margin-top:10px;font-family:monospace" placeholder="วางข้อมูลจาก Excel ที่นี่"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn purple" id="imCheck">🔍 ตรวจสอบ</button></div>
+      <div id="imOut"></div></div>`;
+    $('imTpl').onclick = () => {
+      const rows = sortMembers(S.members.filter(m => (m.status || 'ปกติ') === 'ปกติ'));
+      const html = `<table border="1"><tr><th>เลขที่สมาชิก</th><th>ชื่อ-สกุล</th><th>ชั้น</th><th>จำนวนหุ้น</th><th>เงินออม (บาท)</th><th>ปันผลค้างจ่าย (บาท)</th></tr>
+        ${rows.map(m => `<tr><td style="mso-number-format:'\\@'">${esc(m.id)}</td><td>${esc(m.name)}</td><td>${esc(m.class || '')}</td><td></td><td></td><td></td></tr>`).join('')}</table>`;
+      R$().excelDoc({ file: 'แบบฟอร์มยอดยกมา_หุ้น_เงินออม', xls: html });
+    };
+    $('imCheck').onclick = () => {
+      const ids = {}; S.members.forEach(m => { ids[m.id] = m; });
+      const lines = $('imText').value.split(/\r?\n/).map(l => l.split('\t').map(x => x.trim())).filter(c => c.length > 1);
+      const pn = v => { const n = Number(String(v || '').replace(/[,\s฿]/g, '')); return isFinite(n) ? n : NaN; };
+      const ok = [], bad = [];
+      lines.forEach((c, i) => {
+        const id = c[0];
+        if (!ids[id]) { if (i && /\d/.test(id)) bad.push(`แถว ${i + 1}: ไม่พบสมาชิกเลขที่ ${id}`); return; }
+        const sh = pn(c[3]), sv = pn(c[4]), dv = pn(c[5]);
+        if ([sh, sv, dv].some(Number.isNaN)) return bad.push(`แถว ${i + 1} (${id}): ตัวเลขไม่ถูกต้อง`);
+        if (sh && Math.floor(sh) !== sh) return bad.push(`แถว ${i + 1} (${id}): จำนวนหุ้นต้องเป็นจำนวนเต็ม`);
+        if (sh < 0 || sv < 0 || dv < 0) return bad.push(`แถว ${i + 1} (${id}): ติดลบไม่ได้`);
+        if (sh || sv || dv) ok.push({ memberId: id, name: ids[id].name, shares: sh || 0, savings: sv || 0, dividend: dv || 0 });
+      });
+      const T = ok.reduce((a, r) => { a.sh += r.shares; a.sv += r.savings; a.dv += r.dividend; return a; }, { sh: 0, sv: 0, dv: 0 });
+      $('imOut').innerHTML = `<div class="rbar" style="margin-top:12px"><b>พร้อมนำเข้า ${ok.length} คน · หุ้น ${T.sh.toLocaleString('th-TH')} หุ้น${F.sharePrice ? ' (' + baht(T.sh * F.sharePrice) + ')' : ''} · เงินออม ${baht(T.sv)} · ปันผลค้าง ${baht(T.dv)}</b><span class="grow"></span>
+        ${ok.length && can() ? '<button class="btn green" id="imGo">📥 นำเข้า</button>' : ''}</div>
+        ${bad.length ? `<div class="card wbanner small">${bad.map(esc).join('<br>')}</div>` : ''}
+        <div style="overflow:auto;max-height:360px"><table class="t"><tr><th>เลขที่</th><th>ชื่อ</th><th class="r">หุ้น</th><th class="r">เงินออม</th><th class="r">ปันผลค้าง</th></tr>
+        ${ok.map(r => `<tr><td>${esc(r.memberId)}</td><td>${esc(r.name)}</td><td class="r">${r.shares || ''}</td><td class="r">${r.savings ? money2(r.savings) : ''}</td><td class="r">${r.dividend ? money2(r.dividend) : ''}</td></tr>`).join('')}</table></div>`;
+      if ($('imGo')) $('imGo').onclick = async () => {
+        const c = await Swal.fire({ icon: 'question', title: 'นำเข้ายอดยกมา?', html: `${ok.length} คน · ยอดรวมตามที่แสดง<br><span class="small muted">ถ้านำเข้าผิด แก้ได้ด้วยการกลับรายการในสมุดบัญชีของสมาชิกคนนั้น</span>`, showCancelButton: true, confirmButtonText: 'นำเข้า', cancelButtonText: 'ยกเลิก' });
+        if (!c.isConfirmed) return;
+        let r; try { r = await save('finImport', { rows: ok }); } catch (e) { return; }
+        await Swal.fire({ icon: 'success', title: `นำเข้าแล้ว ${r.count} รายการ`, html: r.skipped.length ? 'ข้ามไป:<br>' + r.skipped.map(esc).join('<br>') : '' });
+        finTab = 'members'; finance();
+      };
+    };
+  }
+
   /* ---------------- ล้างข้อมูล (แอดมินหลัก) ---------------- */
   function wipe() {
     if (S.me.role !== 'owner') { $('content').innerHTML = '<p class="muted">เฉพาะแอดมินหลักเท่านั้น</p>'; return; }
@@ -673,7 +947,8 @@
           <label><input type="radio" name="wProd" value="reset"> เก็บรายชื่อสินค้า ตั้งสต็อกและต้นทุนเป็น 0 <span class="small muted">(QR เดิมใช้ต่อได้)</span></label>
           <label><input type="radio" name="wProd" value="delete"> ลบสินค้าทั้งหมด <span class="small muted">(ต้องสร้างและพิมพ์ QR ใหม่)</span></label></div>
         ${chk('wMembers', 'สมาชิกทั้งหมด', 'ลบรายชื่อ รูป และเลขที่สมาชิกทั้งหมด')}
-        ${chk('wOfficers', 'เจ้าหน้าที่สหกรณ์และตารางเวร', 'ลบรายชื่อเจ้าหน้าที่และเวรรายวัน')}</div>
+        ${chk('wOfficers', 'เจ้าหน้าที่สหกรณ์และตารางเวร', 'ลบรายชื่อเจ้าหน้าที่และเวรรายวัน')}
+        ${chk('wFinance', 'หุ้น เงินออม ปันผล (ทั้งหมด)', '⚠️ เงินจริงของนักเรียน ลบทุกรายการฝาก–ถอน หุ้น และปันผล ใช้เฉพาะล้างข้อมูลทดลอง')}</div>
       <button class="btn red block" id="wGo" style="font-weight:700;padding:14px">ตรวจดูก่อนล้างข้อมูล</button>`;
     const setRange = (f, t) => { $('wFrom').value = f; $('wTo').value = t; rangeTxt(); };
     const rangeTxt = () => {
@@ -689,11 +964,11 @@
       else setRange('', '');
     });
     const setAll = (o) => {
-      ['wSales', 'wMoves', 'wDays', 'wMembers', 'wOfficers'].forEach(id => { $(id).checked = !!o[id]; });
+      ['wSales', 'wMoves', 'wDays', 'wMembers', 'wOfficers', 'wFinance'].forEach(id => { $(id).checked = !!o[id]; });
       document.querySelector(`input[name="wProd"][value="${o.prod || 'keep'}"]`).checked = true;
     };
     $('pzTest').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, prod: 'reset' }); };
-    $('pzAll').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, wMembers: 1, wOfficers: 1, prod: 'delete' }); };
+    $('pzAll').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, wMembers: 1, wOfficers: 1, wFinance: 1, prod: 'delete' }); };
     $('pzClear').onclick = () => { setRange(today, today); setAll({}); };
     setRange(today, today);
 
@@ -703,12 +978,12 @@
         targets: {
           sales: $('wSales').checked, moves: $('wMoves').checked, days: $('wDays').checked,
           products: document.querySelector('input[name="wProd"]:checked').value,
-          members: $('wMembers').checked, officers: $('wOfficers').checked,
+          members: $('wMembers').checked, officers: $('wOfficers').checked, finance: $('wFinance').checked,
         },
       };
       if (req.from && req.to && req.from > req.to) return toast('วันเริ่มต้องไม่หลังวันสิ้นสุด', 'warning');
       const t = req.targets;
-      if (!t.sales && !t.moves && !t.days && t.products === 'keep' && !t.members && !t.officers) return toast('ยังไม่ได้เลือกข้อมูลที่จะล้าง', 'warning');
+      if (!t.sales && !t.moves && !t.days && t.products === 'keep' && !t.members && !t.officers && !t.finance) return toast('ยังไม่ได้เลือกข้อมูลที่จะล้าง', 'warning');
       busy('กำลังตรวจนับข้อมูล…');
       let c;
       try { c = await call('wipePreview', req); Swal.close(); } catch (e) { Swal.close(); return alertErr(e); }
@@ -721,7 +996,8 @@
       if (c.productMode === 'delete') lines.push(`ลบสินค้า <b>${c.products}</b> รายการ`);
       if (t.members) lines.push(`สมาชิก <b>${c.members}</b> คน`);
       if (t.officers) lines.push(`เจ้าหน้าที่ <b>${c.officers}</b> คน และตารางเวร`);
-      const total = c.sales + c.moves + c.days + c.products + c.members + c.officers + c.roster;
+      if (t.finance) lines.push(`หุ้น/เงินออม/ปันผล <b>${c.finance}</b> รายการ (เงินจริงของนักเรียน)`);
+      const total = c.sales + c.moves + c.days + c.products + c.members + c.officers + c.roster + (c.finance || 0);
       if (!total) return Swal.fire({ icon: 'info', title: 'ไม่มีข้อมูลที่ตรงกับเงื่อนไข', text: 'ช่วง ' + range, confirmButtonText: 'ตกลง' });
       const ok = await Swal.fire({
         icon: 'warning', title: 'ยืนยันล้างข้อมูล',
