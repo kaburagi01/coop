@@ -57,6 +57,8 @@
       $('who').classList.remove('hidden');
       $('btnLogout').classList.remove('hidden');
       $('title').textContent = 'สหกรณ์ ' + (S.settings.schoolName || 'โรงเรียน') + ' · หน้าครู';
+      $('navWipe').classList.toggle('hidden', S.me.role !== 'owner');
+      if (tab === 'wipe' && S.me.role !== 'owner') tab = 'dash';
       go(tab);
     } catch (e) { if (e.code !== 'SESSION_EXPIRED') alertErr(e); }
   }
@@ -65,7 +67,7 @@
   function go(t) {
     tab = t;
     $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-    const fn = { dash, days, reports, products, receive, writeoff, members, staff, settings }[t];
+    const fn = { dash, days, reports, products, receive, writeoff, members, staff, settings, wipe }[t];
     $('content').innerHTML = '<p class="muted">กำลังโหลด…</p>';
     Promise.resolve(fn()).catch(alertErr);
   }
@@ -633,6 +635,112 @@
         await save('removeAdmin', { email: b.dataset.ad }, 'ลบแล้ว'); await reload(); settings();
       });
     }
+  }
+
+  /* ---------------- ล้างข้อมูล (แอดมินหลัก) ---------------- */
+  function wipe() {
+    if (S.me.role !== 'owner') { $('content').innerHTML = '<p class="muted">เฉพาะแอดมินหลักเท่านั้น</p>'; return; }
+    const today = ymd(), d = new Date();
+    const monthStart = today.slice(0, 8) + '01';
+    const ys = S.settings.yearStart || '05-16';
+    const yStartYear = today.slice(5) >= ys ? d.getFullYear() : d.getFullYear() - 1;
+    const yearStart = yStartYear + '-' + ys;
+    const chk = (id, label, sub, on) => `<label class="wchk"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span><b>${label}</b><br><span class="small muted">${sub}</span></span></label>`;
+    $('content').innerHTML = `<h2 class="page">🧹 ล้างข้อมูล</h2>
+      <div class="card wbanner">⚠️ ระบบจะ<b>สำรองข้อมูลทั้งไฟล์</b>ไว้ใน Google Drive ของแอดมินหลักทุกครั้งก่อนล้าง ·
+        ข้อมูลที่<b>ไม่ถูกลบ</b>เลย: การตั้งค่า, รายชื่อผู้เข้าหน้าครู, มือถือหน้าร้าน</div>
+      <div class="card"><h2>ทางลัด</h2><div class="row wrap">
+        <button class="btn" id="pzTest">🧪 ล้างข้อมูลทดลอง เริ่มใช้จริง</button>
+        <button class="btn" id="pzAll">🗑️ ล้างทุกอย่าง (เริ่มจากศูนย์)</button>
+        <button class="btn" id="pzClear">↺ ล้างตัวเลือก</button></div>
+        <p class="small muted" style="margin:8px 0 0">ล้างข้อมูลทดลอง = ลบบิลขาย รับเข้า/ตัดสต็อก วันขาย ทุกวัน และตั้งสต็อกสินค้าเป็น 0 (เก็บรายชื่อสินค้าและสมาชิกไว้)</p></div>
+      <div class="card"><h2>1. ช่วงวันที่ (ใช้กับข้อ 2)</h2>
+        <div class="row wrap">
+          <div><label class="f">ตั้งแต่</label><input type="date" id="wFrom"></div>
+          <div><label class="f">ถึง</label><input type="date" id="wTo"></div></div>
+        <div class="row wrap" style="margin-top:8px">
+          <button class="btn sm" data-rg="today">วันนี้</button><button class="btn sm" data-rg="month">เดือนนี้</button>
+          <button class="btn sm" data-rg="year">ปีการศึกษานี้</button><button class="btn sm" data-rg="all">ทุกวันที่</button></div>
+        <p class="small muted" id="wRangeTxt" style="margin:8px 0 0"></p></div>
+      <div class="card"><h2>2. ข้อมูลตามวันที่</h2>
+        ${chk('wSales', 'บิลขาย', 'ลบรายการขาย และ<b>คืนของเข้าสต็อก</b>อัตโนมัติ')}
+        ${chk('wMoves', 'รับสินค้าเข้า / ตัดสต็อก / ยอดยกมา', 'ลบรายการ และปรับสต็อกกลับเหมือนไม่เคยเกิด')}
+        ${chk('wDays', 'วันขาย / ตรวจปิดร้าน', 'ลบบันทึกเปิด-ปิดร้าน เงินที่นับได้ และการตรวจของครู')}</div>
+      <div class="card"><h2>3. ข้อมูลหลัก (ไม่ขึ้นกับวันที่)</h2>
+        <label class="f">สินค้า</label>
+        <div class="wradio">
+          <label><input type="radio" name="wProd" value="keep" checked> ไม่ล้างสินค้า</label>
+          <label><input type="radio" name="wProd" value="reset"> เก็บรายชื่อสินค้า ตั้งสต็อกและต้นทุนเป็น 0 <span class="small muted">(QR เดิมใช้ต่อได้)</span></label>
+          <label><input type="radio" name="wProd" value="delete"> ลบสินค้าทั้งหมด <span class="small muted">(ต้องสร้างและพิมพ์ QR ใหม่)</span></label></div>
+        ${chk('wMembers', 'สมาชิกทั้งหมด', 'ลบรายชื่อ รูป และเลขที่สมาชิกทั้งหมด')}
+        ${chk('wOfficers', 'เจ้าหน้าที่สหกรณ์และตารางเวร', 'ลบรายชื่อเจ้าหน้าที่และเวรรายวัน')}</div>
+      <button class="btn red block" id="wGo" style="font-weight:700;padding:14px">ตรวจดูก่อนล้างข้อมูล</button>`;
+    const setRange = (f, t) => { $('wFrom').value = f; $('wTo').value = t; rangeTxt(); };
+    const rangeTxt = () => {
+      const f = $('wFrom').value, t = $('wTo').value;
+      $('wRangeTxt').textContent = !f && !t ? 'ทุกวันที่ (ข้อมูลทั้งหมด)' : `${f ? thaiDate(f) : 'เริ่มต้น'} ถึง ${t ? thaiDate(t) : 'ล่าสุด'}`;
+    };
+    $('wFrom').onchange = $('wTo').onchange = rangeTxt;
+    $('content').querySelectorAll('[data-rg]').forEach(b => b.onclick = () => {
+      const k = b.dataset.rg;
+      if (k === 'today') setRange(today, today);
+      else if (k === 'month') setRange(monthStart, today);
+      else if (k === 'year') setRange(yearStart, today);
+      else setRange('', '');
+    });
+    const setAll = (o) => {
+      ['wSales', 'wMoves', 'wDays', 'wMembers', 'wOfficers'].forEach(id => { $(id).checked = !!o[id]; });
+      document.querySelector(`input[name="wProd"][value="${o.prod || 'keep'}"]`).checked = true;
+    };
+    $('pzTest').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, prod: 'reset' }); };
+    $('pzAll').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, wMembers: 1, wOfficers: 1, prod: 'delete' }); };
+    $('pzClear').onclick = () => { setRange(today, today); setAll({}); };
+    setRange(today, today);
+
+    $('wGo').onclick = async () => {
+      const req = {
+        from: $('wFrom').value, to: $('wTo').value,
+        targets: {
+          sales: $('wSales').checked, moves: $('wMoves').checked, days: $('wDays').checked,
+          products: document.querySelector('input[name="wProd"]:checked').value,
+          members: $('wMembers').checked, officers: $('wOfficers').checked,
+        },
+      };
+      if (req.from && req.to && req.from > req.to) return toast('วันเริ่มต้องไม่หลังวันสิ้นสุด', 'warning');
+      const t = req.targets;
+      if (!t.sales && !t.moves && !t.days && t.products === 'keep' && !t.members && !t.officers) return toast('ยังไม่ได้เลือกข้อมูลที่จะล้าง', 'warning');
+      busy('กำลังตรวจนับข้อมูล…');
+      let c;
+      try { c = await call('wipePreview', req); Swal.close(); } catch (e) { Swal.close(); return alertErr(e); }
+      const lines = [];
+      const range = !c.from && !c.to ? 'ทุกวันที่' : `${c.from ? thaiDate(c.from) : 'เริ่มต้น'} – ${c.to ? thaiDate(c.to) : 'ล่าสุด'}`;
+      if (t.sales) lines.push(`บิลขาย <b>${c.bills}</b> บิล (${c.sales} รายการ · ${baht(c.salesAmount)})`);
+      if (t.moves) lines.push(`รับเข้า/ตัดสต็อก/ยกมา <b>${c.moves}</b> รายการ`);
+      if (t.days) lines.push(`วันขาย <b>${c.days}</b> วัน`);
+      if (c.productMode === 'reset') lines.push(`สินค้า <b>${c.products}</b> รายการ → ตั้งสต็อกเป็น 0`);
+      if (c.productMode === 'delete') lines.push(`ลบสินค้า <b>${c.products}</b> รายการ`);
+      if (t.members) lines.push(`สมาชิก <b>${c.members}</b> คน`);
+      if (t.officers) lines.push(`เจ้าหน้าที่ <b>${c.officers}</b> คน และตารางเวร`);
+      const total = c.sales + c.moves + c.days + c.products + c.members + c.officers + c.roster;
+      if (!total) return Swal.fire({ icon: 'info', title: 'ไม่มีข้อมูลที่ตรงกับเงื่อนไข', text: 'ช่วง ' + range, confirmButtonText: 'ตกลง' });
+      const ok = await Swal.fire({
+        icon: 'warning', title: 'ยืนยันล้างข้อมูล',
+        html: `<div style="text-align:left">ช่วงวันที่: <b>${range}</b><ul style="margin:8px 0 10px;padding-left:20px">${lines.map(x => `<li>${x}</li>`).join('')}</ul>
+          <div class="small muted">ระบบจะสำรองข้อมูลทั้งไฟล์ก่อนล้าง${t.sales && c.productMode === 'keep' ? ' · ของในบิลที่ลบจะคืนเข้าสต็อก' : ''}</div>
+          <p style="margin:10px 0 4px">พิมพ์คำว่า <b>ล้างข้อมูล</b> เพื่อยืนยัน</p></div>`,
+        input: 'text', inputPlaceholder: 'ล้างข้อมูล', showCancelButton: true,
+        confirmButtonText: 'ล้างข้อมูล', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828',
+        preConfirm: v => (String(v || '').trim() === 'ล้างข้อมูล' ? v.trim() : Swal.showValidationMessage('พิมพ์คำว่า ล้างข้อมูล ให้ตรง')),
+      });
+      if (!ok.isConfirmed) return;
+      busy('กำลังสำรองและล้างข้อมูล…');
+      let r;
+      try { r = await call('wipeData', Object.assign({ confirm: ok.value }, req)); Swal.close(); } catch (e) { Swal.close(); return alertErr(e); }
+      await Swal.fire({ icon: 'success', title: 'ล้างข้อมูลเรียบร้อย',
+        html: `ไฟล์สำรอง: <b>${esc(r.backupName)}</b><br><a href="${esc(r.backupUrl)}" target="_blank" rel="noopener">เปิดไฟล์สำรองใน Google Sheets ↗</a>`,
+        confirmButtonText: 'ตกลง' });
+      await reload(); wipe();
+    };
   }
 
   async function pairDevice() {
