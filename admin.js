@@ -191,6 +191,7 @@
         <button class="btn green" id="pAdd" ${ro()}>+ เพิ่มสินค้า</button>
         <button class="btn blue" id="pQR">🏷️ พิมพ์สติกเกอร์ QR</button>
         <button class="btn yellow" id="pShelf">🪧 พิมพ์ป้ายราคาชั้นวาง</button>
+        <button class="btn purple" id="pCat">📖 พิมพ์แคตตาล็อกสแกน</button>
       </div>
       <div class="chips" style="margin:-4px 0 10px"><button class="chip ${prodCat ? '' : 'on'}" data-pc="">ทั้งหมด (${S.products.length})</button>${cats.map(c => `<button class="chip ${prodCat === c ? 'on' : ''}" data-pc="${esc(c)}">${CAT_ICON[c] || '🏷️'} ${esc(c)} (${S.products.filter(p => p.category === c).length})</button>`).join('')}</div>
       <div class="tablebox"><table class="t"><tr><th></th><th>รหัส</th><th>ชื่อสินค้า</th><th>หมวด</th><th class="n">ราคาขาย</th><th class="n">ต้นทุนเฉลี่ย</th><th class="n">คงเหลือ</th><th>สถานะ</th><th></th></tr>
@@ -207,6 +208,7 @@
     $('pAdd').onclick = () => productForm(null);
     $('pQR').onclick = printQR;
     $('pShelf').onclick = printShelf;
+    $('pCat').onclick = printCatalog;
     $('content').querySelectorAll('[data-e]').forEach(b => b.onclick = () => productForm(S.products.find(p => p.code === b.dataset.e)));
     $('content').querySelectorAll('[data-c]').forEach(b => b.onclick = () => productCard(b.dataset.c));
     $('content').querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
@@ -361,12 +363,63 @@
     if (!picked) return;
     const html = picked.map(({ key }) => {
       const p = S.products.find(x => x.code === key);
-      return `<div class="tag"><div class="n">${esc(p.name)}</div><div class="pr">${num(p.price).toLocaleString('th-TH')} <small>บาท/${esc(p.unit)}</small></div>
+      return `<div class="tag"><div class="q">${qrSvg(p.code, 3)}</div><div class="n">${esc(p.name)}</div><div class="pr">${num(p.price).toLocaleString('th-TH')} <small>บาท/${esc(p.unit)}</small></div>
         ${p.packSize > 1 ? `<div class="pk">${esc(p.packName)}ละ ${num(p.packPrice).toLocaleString('th-TH')} บาท</div>` : ''}</div>`;
     }).join('');
     openPrint('ป้ายราคา', `<div class="grid">${html}</div>`,
-      `.tag { width: 63mm; height: 38mm; border: 1px dashed #999; padding: 3mm; display: flex; flex-direction: column; justify-content: center; text-align: center; page-break-inside: avoid; }
-       .n { font-size: 15pt; font-weight: 700; line-height: 1.15; } .pr { font-size: 30pt; font-weight: 800; color: #4a148c; } .pr small { font-size: 11pt; font-weight: 400; } .pk { font-size: 11pt; }`);
+      `.tag { position: relative; width: 63mm; height: 38mm; border: 1px dashed #999; padding: 3mm 3mm 3mm 3mm; display: flex; flex-direction: column; justify-content: center; text-align: center; page-break-inside: avoid; box-sizing: border-box; }
+       .tag .q { position: absolute; right: 2mm; bottom: 2mm; } .tag .q svg { width: 13mm; height: 13mm; }
+       .n { font-size: 15pt; font-weight: 700; line-height: 1.15; padding-right: 2mm; } .pr { font-size: 28pt; font-weight: 800; color: #4a148c; } .pr small { font-size: 11pt; font-weight: 400; } .pk { font-size: 11pt; }`);
+  }
+
+  async function printCatalog() {
+    const active = S.products.filter(p => p.active === 'ใช่');
+    if (!active.length) return toast('ยังไม่มีสินค้าที่เปิดขาย', 'warning');
+    const cats = [...new Set(active.map(p => p.category || 'ทั่วไป'))];
+    const order = c => { const i = CAT_MAIN.findIndex(x => x[0] === c); return i < 0 ? 99 : i; };
+    cats.sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'th'));
+    const { isConfirmed, value } = await Swal.fire({
+      title: '📖 พิมพ์แคตตาล็อกสแกน', width: 560,
+      html: `<p class="small muted" style="text-align:left">วางไว้ที่โต๊ะขาย ให้กรรมการสแกน QR แทนการติดสติกเกอร์ที่ตัวสินค้า · QR เก็บแค่รหัสสินค้า เปลี่ยนราคาแล้วไม่ต้องพิมพ์ใหม่</p>
+        <div style="text-align:left">${cats.map(c => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" class="ck" value="${esc(c)}" checked> ${CAT_ICON[c] || '🏷️'} ${esc(c)} <span class="small muted">(${active.filter(p => (p.category || 'ทั่วไป') === c).length} รายการ)</span></label>`).join('')}
+        <hr><label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckPhoto" checked> แสดงรูปสินค้า (ถ้ามี)</label>
+        <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckPrice" checked> แสดงราคา</label>
+        <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckBreak"> ขึ้นหน้าใหม่ทุกหมวด</label></div>`,
+      showCancelButton: true, confirmButtonText: 'พิมพ์', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#6a1b9a',
+      preConfirm: () => {
+        const sel = [...document.querySelectorAll('.ck:checked')].map(c => c.value);
+        if (!sel.length) return Swal.showValidationMessage('เลือกอย่างน้อย 1 หมวด');
+        return { sel, photo: $('ckPhoto').checked, price: $('ckPrice').checked, brk: $('ckBreak').checked };
+      },
+    });
+    if (!isConfirmed) return;
+    const fmt = n => num(n).toLocaleString('th-TH', { maximumFractionDigits: 2 });
+    const cell = (p, pack) => `<div class="it"><div class="q">${qrSvg(pack ? p.code + '.L' : p.code, 3)}</div><div class="tx">
+        ${value.photo && p.photo ? `<img class="ph" src="${p.photo}">` : ''}
+        <div class="n">${esc(p.name)}${pack ? ` <span class="pkn">(${esc(p.packName)})</span>` : ''}</div>
+        ${value.price ? `<div class="pr">${pack ? fmt(p.packPrice) + ' บาท/' + esc(p.packName) : fmt(p.price) + ' บาท/' + esc(p.unit || 'หน่วย')}</div>` : ''}
+        <div class="c">${esc(pack ? p.code + '.L' : p.code)}</div></div></div>`;
+    const now = new Date();
+    const stamp = `พิมพ์เมื่อ ${thaiDate(now, { day: 'numeric', month: 'short', year: 'numeric' })} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} น.`;
+    const title = `แคตตาล็อกสินค้าสำหรับสแกน · สหกรณ์${esc(S.settings.schoolName || '')}`;
+    const body = value.sel.map((c, i) => {
+      const items = active.filter(p => (p.category || 'ทั่วไป') === c).sort((a, b) => a.name.localeCompare(b.name, 'th'));
+      const cells = items.map(p => cell(p, false) + (p.packSize > 1 ? cell(p, true) : '')).join('');
+      return `<section class="${value.brk && i ? 'brk' : ''}"><h2>${CAT_ICON[c] || '🏷️'} ${esc(c)}</h2><div class="cg">${cells}</div></section>`;
+    }).join('');
+    openPrint('แคตตาล็อกสินค้า', `<div class="hd"><b>${title}</b><span>${stamp}</span></div>${body}
+      <div class="ft">สแกนทีละช่อง · ราคาในระบบคือราคาที่ใช้จริง ถ้าราคาบนแผ่นไม่ตรง ให้พิมพ์แผ่นใหม่</div>`,
+      `.hd { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #6a1b9a; padding-bottom: 2mm; margin-bottom: 2mm; font-size: 13pt; }
+       .hd span { font-size: 8pt; color: #666; }
+       h2 { font-size: 14pt; margin: 4mm 0 2mm; color: #4a148c; break-after: avoid; }
+       .brk { break-before: page; }
+       .cg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; }
+       .it { display: flex; gap: 3mm; align-items: center; border: 1px solid #bbb; border-radius: 2mm; padding: 3mm; break-inside: avoid; min-height: 30mm; box-sizing: border-box; }
+       .q svg { width: 24mm; height: 24mm; } .tx { flex: 1; min-width: 0; }
+       .ph { width: 12mm; height: 12mm; object-fit: cover; border-radius: 1.5mm; float: right; margin-left: 1mm; }
+       .n { font-size: 12.5pt; font-weight: 700; line-height: 1.15; word-break: break-word; } .pkn { font-weight: 400; }
+       .pr { font-size: 12pt; color: #4a148c; font-weight: 700; margin-top: 1mm; } .c { font-size: 7.5pt; color: #777; margin-top: 1mm; }
+       .ft { margin-top: 4mm; font-size: 8pt; color: #666; text-align: center; }`);
   }
 
   /* ---------------- รับสินค้าเข้า ---------------- */
