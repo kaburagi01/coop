@@ -197,3 +197,9 @@ body { background: radial-gradient(1200px 600px at 100% -10%, #efe4fb 0%, transp
 .nowrap { white-space: nowrap; }
 .t tr.muted td { color: #9e9e9e; text-decoration: line-through; }
 .t tr.muted td:last-child { text-decoration: none; }
+
+/* เลือกหมวดสินค้า */
+.catpick { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.catopt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px; border: 2px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; font: inherit; }
+.catopt span { font-size: 22px; } .catopt b { font-size: 14px; } .catopt small { color: #757575; font-size: 11.5px; line-height: 1.3; }
+.catopt.on { border-color: var(--p700); background: var(--p50); }

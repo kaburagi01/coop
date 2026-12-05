@@ -173,9 +173,18 @@
   }
 
   /* ---------------- สินค้า ---------------- */
-  let prodFilter = '';
+  const CAT_MAIN = [
+    ['ทั่วไป', '🍬', 'ขนม นม น้ำ ไอติม ลูกอม'],
+    ['สินค้าทางการเกษตร', '🥚', 'ไข่ ปลา ผัก ที่โรงเรียนผลิตหรือนำมาขาย'],
+    ['อาหารกลางวัน', '🍲', 'เครื่องปรุง น้ำตาล วัตถุดิบให้แม่ครัว'],
+    ['สินค้าสำนักงาน', '✏️', 'ปากกา ดินสอ สี อุปกรณ์การเรียน'],
+  ];
+  const CAT_ICON = { 'ทั่วไป': '🍬', 'สินค้าทางการเกษตร': '🥚', 'อาหารกลางวัน': '🍲', 'สินค้าสำนักงาน': '✏️' };
+  const catLabel = p => `${CAT_ICON[p.category] || '🏷️'} ${esc(p.category || 'ทั่วไป')}${p.category === 'สินค้าทางการเกษตร' && p.agri ? ' · ' + esc(p.agri) : ''}`;
+  let prodFilter = '', prodCat = '';
   async function products() {
-    const list = S.products.filter(p => !prodFilter || (p.name + ' ' + p.code + ' ' + p.barcode).toLowerCase().includes(prodFilter.toLowerCase()));
+    const list = S.products.filter(p => (!prodCat || p.category === prodCat) && (!prodFilter || (p.name + ' ' + p.code + ' ' + p.barcode).toLowerCase().includes(prodFilter.toLowerCase())));
+    const cats = [...new Set(S.categories.concat(S.products.map(p => p.category)).filter(Boolean))];
     $('content').innerHTML = `<h2 class="page">สินค้า</h2>
       <div class="toolbar">
         <input type="search" id="pq" placeholder="ค้นหาชื่อ/รหัส" value="${esc(prodFilter)}">
@@ -183,16 +192,18 @@
         <button class="btn blue" id="pQR">🏷️ พิมพ์สติกเกอร์ QR</button>
         <button class="btn yellow" id="pShelf">🪧 พิมพ์ป้ายราคาชั้นวาง</button>
       </div>
+      <div class="chips" style="margin:-4px 0 10px"><button class="chip ${prodCat ? '' : 'on'}" data-pc="">ทั้งหมด (${S.products.length})</button>${cats.map(c => `<button class="chip ${prodCat === c ? 'on' : ''}" data-pc="${esc(c)}">${CAT_ICON[c] || '🏷️'} ${esc(c)} (${S.products.filter(p => p.category === c).length})</button>`).join('')}</div>
       <div class="tablebox"><table class="t"><tr><th></th><th>รหัส</th><th>ชื่อสินค้า</th><th>หมวด</th><th class="n">ราคาขาย</th><th class="n">ต้นทุนเฉลี่ย</th><th class="n">คงเหลือ</th><th>สถานะ</th><th></th></tr>
       ${list.map(p => `<tr><td>${photoEl(p.photo)}</td><td>${esc(p.code)}${p.barcode ? `<div class="small muted">${esc(p.barcode)}</div>` : ''}</td>
         <td><b>${esc(p.name)}</b>${p.packSize > 1 ? `<div class="small muted">${esc(p.packName)} ละ ${p.packSize} ${esc(p.unit)} · ${baht(p.packPrice)}</div>` : ''}</td>
-        <td>${esc(p.category)}${p.group ? `<div class="small muted">${esc(p.group)}</div>` : ''}</td>
+        <td class="nowrap">${catLabel(p)}${p.group ? `<div class="small muted">${esc(p.group)}</div>` : ''}</td>
         <td class="n">${baht(p.price)}</td><td class="n">${num(p.avgCost).toFixed(2)}</td>
         <td class="n ${num(p.stock) <= num(p.reorder) ? 'bad' : ''}">${num(p.stock)} ${esc(p.unit)}</td>
         <td>${p.active === 'ใช่' ? '<span class="tag green">เปิดขาย</span>' : '<span class="tag">พักขาย</span>'}</td>
         <td style="white-space:nowrap"><button class="btn sm" data-e="${esc(p.code)}" ${ro()}>แก้ไข</button> <button class="btn sm" data-c="${esc(p.code)}">บัตรคุม</button> <button class="btn sm" data-a="${esc(p.code)}" ${ro()}>${p.active === 'ใช่' ? 'พักขาย' : 'เปิดขาย'}</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">ยังไม่มีสินค้า</td></tr>'}
       </table></div>`;
     $('pq').oninput = e => { prodFilter = e.target.value; const pos = e.target.selectionStart; products(); $('pq').focus(); $('pq').setSelectionRange(pos, pos); };
+    $('content').querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { prodCat = b.dataset.pc; products(); });
     $('pAdd').onclick = () => productForm(null);
     $('pQR').onclick = printQR;
     $('pShelf').onclick = printShelf;
@@ -218,7 +229,10 @@
         <div class="full"><label class="f">ชื่อสินค้า *</label><input type="text" id="fName" value="${esc(p.name || '')}"></div>
         <div><label class="f">หน่วยนับ</label><input type="text" id="fUnit" value="${esc(p.unit || '')}" placeholder="ห่อ / กล่อง / ฟอง"></div>
         <div><label class="f">ราคาขาย (บาท) *</label><input type="number" id="fPrice" min="0" step="any" value="${p.price === undefined ? '' : p.price}"></div>
-        <div><label class="f">หมวดสินค้า (เลือกหรือพิมพ์ใหม่)</label><input type="text" id="fCat" list="catList" value="${esc(p.category || '')}" placeholder="ขนม / นม / น้ำ / ไข่ …"><datalist id="catList">${S.categories.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+        <div class="full"><label class="f">หมวดสินค้า *</label><div class="catpick">${CAT_MAIN.map(([c, ic, d]) => `<button type="button" class="catopt" data-cat="${esc(c)}"><span>${ic}</span><b>${esc(c)}</b><small>${esc(d)}</small></button>`).join('')}
+          <button type="button" class="catopt" data-cat="__other"><span>➕</span><b>อื่นๆ (ระบุเอง)</b><small>ไม่เข้าหมวดไหนเลย</small></button></div></div>
+        <div class="full" id="fAgriBox" hidden><label class="f">ชนิดสินค้าเกษตร (แยกช่องในสมุดเงินสด)</label><div class="chips">${(S.agriTypes || ['ไข่', 'ปลา', 'ผัก', 'อื่นๆ']).map(a => `<button type="button" class="chip" data-agri="${esc(a)}">${esc(a)}</button>`).join('')}</div></div>
+        <div class="full" id="fCatOtherBox" hidden><label class="f">ชื่อหมวด</label><input type="text" id="fCatOther" list="catList" placeholder="พิมพ์ชื่อหมวดเอง"><datalist id="catList">${S.categories.filter(c => !CAT_ICON[c]).map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
         <div><label class="f">กลุ่มในใบสรุปการขาย</label><input type="text" id="fGroup" value="${esc(p.group || '')}" placeholder="เช่น ขนม, น้ำ, ไอติม"></div>
         <div><label class="f">บาร์โค้ดจากโรงงาน (ถ้ามี)</label><input type="text" id="fBarcode" value="${esc(p.barcode || '')}"></div>
         <div><label class="f">จุดเตือนสั่งซื้อ (เหลือไม่เกิน)</label><input type="number" id="fReorder" min="0" value="${num(p.reorder)}"></div>
@@ -231,6 +245,23 @@
       </div>`,
       showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#2e7d32',
       didOpen: () => {
+        let cat = p.category || '', agri = p.agri || '';
+        const paint = () => {
+          const main = !!CAT_ICON[cat];
+          document.querySelectorAll('.catopt').forEach(b => b.classList.toggle('on', b.dataset.cat === (main || !cat ? cat : '__other')));
+          $('fAgriBox').hidden = cat !== 'สินค้าทางการเกษตร';
+          $('fCatOtherBox').hidden = main || !cat;
+          document.querySelectorAll('[data-agri]').forEach(b => b.classList.toggle('on', b.dataset.agri === agri));
+        };
+        document.querySelectorAll('.catopt').forEach(b => b.onclick = () => {
+          if (b.dataset.cat === '__other') { cat = $('fCatOther').value.trim() || ' '; $('fCatOtherBox').hidden = false; paint(); $('fCatOther').focus(); }
+          else { cat = b.dataset.cat; if (cat === 'สินค้าทางการเกษตร' && !agri) agri = ''; paint(); }
+        });
+        $('fCatOther').oninput = e => { cat = e.target.value.trim() || ' '; };
+        document.querySelectorAll('[data-agri]').forEach(b => b.onclick = () => { agri = b.dataset.agri; paint(); });
+        if (cat && !CAT_ICON[cat]) $('fCatOther').value = cat;
+        paint();
+        window.__pf = () => ({ cat: cat.trim(), agri });
         $('fPhoto').onchange = async e => {
           const f = e.target.files[0]; if (!f) return;
           try { photo = await resizeImage(f, 160); $('fPhotoPrev').innerHTML = photoEl(photo, 'avatar'); } catch (er) { alertErr(er); }
@@ -243,8 +274,11 @@
         if (price === '' || num(price) < 0) return Swal.showValidationMessage('กรอกราคาขาย');
         const ps = num($('fPackSize').value);
         if (ps > 1 && (!$('fPackName').value.trim() || !(num($('fPackPrice').value) > 0))) return Swal.showValidationMessage('หน่วยใหญ่: กรอกชื่อและราคาให้ครบ');
+        const pf = window.__pf();
+        if (!pf.cat) return Swal.showValidationMessage('เลือกหมวดสินค้า');
+        if (pf.cat === 'สินค้าทางการเกษตร' && !pf.agri) return Swal.showValidationMessage('เลือกชนิดสินค้าเกษตร (ไข่ / ปลา / ผัก / อื่นๆ)');
         return {
-          code: p.code, name, price: num(price), unit: $('fUnit').value.trim(), category: $('fCat').value.trim() || 'ทั่วไป', group: $('fGroup').value.trim(),
+          code: p.code, name, price: num(price), unit: $('fUnit').value.trim(), category: pf.cat, agri: pf.agri, group: $('fGroup').value.trim(),
           barcode: $('fBarcode').value.trim(), reorder: num($('fReorder').value), desc: $('fDesc').value.trim(),
           packName: $('fPackName').value.trim(), packSize: ps, packPrice: num($('fPackPrice').value), photo,
         };
