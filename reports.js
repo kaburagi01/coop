@@ -148,7 +148,7 @@
       const st = R.settings, d = R.from;
       const day = R.days.find(x => x.date === d) || {};
       const lines = R.salesObj.slice().sort((a, b) => (a.time < b.time ? -1 : 1)).map(s => ({
-        id: s.custType === 'สมาชิก' ? s.memberId : s.custType, item: s.name + (s.unit ? ` (${s.unit})` : ''), qty: s.qty, amt: s.amount,
+        id: s.custType === 'สมาชิก' ? s.memberId : s.custType === 'ทั่วไป' && s.memberName && s.memberName !== 'ทั่วไป' ? s.memberName : Coop.custLabel(s.custType), item: s.name + (s.unit ? ` (${s.unit})` : ''), qty: s.qty, amt: s.amount,
       }));
       const pages = chunk(lines, 40);
       const total = lines.reduce((a, l) => a + num(l.amt), 0);

@@ -78,7 +78,7 @@ label.f { display: block; font-size: 13.5px; color: var(--muted); margin: 10px 0
 .member-box { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 6px 0; }
 .avatar { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; background: var(--p100); flex: none; display: grid; place-items: center; font-size: 26px; color: var(--p500); }
 .ok { color: var(--green); font-weight: 600; } .bad { color: var(--red); }
-.custs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.custs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; }
 .custs .btn { padding: 9px 4px; font-size: 14px; }
 .savebar { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); z-index: 15; }
 .savebar .btn { width: 100%; font-size: 20px; padding: 14px; max-width: 640px; display: block; margin: 0 auto; }

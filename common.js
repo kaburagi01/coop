@@ -114,5 +114,8 @@
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
-  window.Coop = { C, LS, api, NetError, esc, baht, num, ymd, thaiDate, thaiClock, weekday, WEEKDAYS, classRank, sortMembers, resizeImage, qrSvg, toast, alertErr, beep, registerSW };
+  // ชื่อที่แสดงของประเภทผู้ซื้อ (ค่าที่เก็บในชีตยังเป็นแบบเดิม)
+  const CUST_LABEL = { 'สมาชิก': 'นักเรียน', 'ครู': 'ครูและบุคลากร', 'ชุมชน': 'ชุมชน', 'อาหารกลางวัน': 'อาหารกลางวัน', 'ทั่วไป': 'อื่นๆ' };
+  const custLabel = t => CUST_LABEL[t] || t;
+  window.Coop = { C, LS, api, CUST_LABEL, custLabel, NetError, esc, baht, num, ymd, thaiDate, thaiClock, weekday, WEEKDAYS, classRank, sortMembers, resizeImage, qrSvg, toast, alertErr, beep, registerSW };
 })();

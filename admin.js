@@ -67,7 +67,7 @@
   function go(t) {
     tab = t;
     $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-    const fn = { dash, days, reports, products, receive, writeoff, members, staff, finance, settings, wipe }[t];
+    const fn = { dash, days, reports, products, receive, writeoff, members, staff, finance, settings, wipe, book, receipts }[t];
     $('content').innerHTML = '<p class="muted">กำลังโหลด…</p>';
     Promise.resolve(fn()).catch(alertErr);
   }
@@ -114,9 +114,9 @@
     const arc = (a0, a1) => { const big = a1 - a0 > Math.PI ? 1 : 0, p = (rad, a) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
       const [x0, y0] = p(R, a0), [x1, y1] = p(R, a1), [x2, y2] = p(r, a1), [x3, y3] = p(r, a0);
       return `M${x0},${y0} A${R},${R} 0 ${big} 1 ${x1},${y1} L${x2},${y2} A${r},${r} 0 ${big} 0 ${x3},${y3} Z`; };
-    const slices = d.byCust.map((x, i) => { const a0 = ang, a1 = ang + (x.amount / tot) * Math.PI * 2 * 0.9999; ang = a1; return `<path d="${arc(a0, a1)}" fill="${CUST_COLORS[x.key] || PALETTE[i % 8]}"><title>${x.key} ${baht(x.amount)}</title></path>`; }).join('');
+    const slices = d.byCust.map((x, i) => { const a0 = ang, a1 = ang + (x.amount / tot) * Math.PI * 2 * 0.9999; ang = a1; return `<path d="${arc(a0, a1)}" fill="${CUST_COLORS[x.key] || PALETTE[i % 8]}"><title>${Coop.custLabel(x.key)} ${baht(x.amount)}</title></path>`; }).join('');
     const donut = tot ? `<div class="donut"><svg viewBox="0 0 180 180" width="170">${slices}<text x="90" y="86" text-anchor="middle" class="dv">${baht(tot)}</text><text x="90" y="104" text-anchor="middle" class="dl">เดือนนี้</text></svg>
-      <div class="legend">${d.byCust.map((x, i) => `<div><i style="background:${CUST_COLORS[x.key] || PALETTE[i % 8]}"></i>${esc(x.key)}<b>${Math.round((x.amount / tot) * 100)}%</b></div>`).join('')}</div></div>` : '<p class="muted">ยังไม่มีการขายเดือนนี้</p>';
+      <div class="legend">${d.byCust.map((x, i) => `<div><i style="background:${CUST_COLORS[x.key] || PALETTE[i % 8]}"></i>${esc(Coop.custLabel(x.key))}<b>${Math.round((x.amount / tot) * 100)}%</b></div>`).join('')}</div></div>` : '<p class="muted">ยังไม่มีการขายเดือนนี้</p>';
 
     const hbars = (list, valKey, fmt, colorFn) => {
       const mx = Math.max(1, ...list.map(x => x[valKey]));
@@ -633,7 +633,12 @@
         ${field('schoolName', 'ชื่อโรงเรียน')}${field('coopName', 'ชื่อกลุ่มกิจกรรม')}
         ${field('teacherName', 'ครูผู้ดูแลสหกรณ์ (ลงนามในเอกสาร)')}${field('directorName', 'ผู้อำนวยการ')}
         ${field('sharePrice', 'ราคาหุ้นละ (บาท)', 'เช่น 10')}<div></div>
-        ${field('yearStart', 'วันเปิดปีการศึกษา (เดือน-วัน)', '05-16')}${field('yearEnd', 'วันปิดปีการศึกษา (เดือน-วัน)', '03-31')}
+        <div class="full"><label class="f">ที่อยู่สหกรณ์ (พิมพ์ในหัวใบเสร็จ)</label><input type="text" id="s_coopAddress" value="${esc(st.coopAddress || '')}" placeholder="เช่น ม.1 ต.… อ.… จ.… รหัสไปรษณีย์" ${ro()}></div>
+        ${field('yearStart', 'รอบยอดซื้อสะสมสมาชิก: เริ่ม (เดือน-วัน)', '05-16')}${field('yearEnd', 'รอบยอดซื้อสะสมสมาชิก: สิ้นสุด (เดือน-วัน)', '03-31')}
+      </div>
+      <h2 style="margin-top:14px">ใบเสร็จรับเงิน</h2><div class="formgrid">
+        ${field('rcptBook', 'เล่มที่ปัจจุบัน', 'เช่น 267')}${field('rcptNext', 'เลขที่ถัดไป', 'เช่น 15')}
+        ${field('rcptPerBook', 'จำนวนใบต่อเล่ม', '50')}<div class="small muted" style="align-self:end">ครบจำนวนใบแล้วระบบขึ้นเล่มใหม่ให้เอง · ตั้งค่าต่อจากใบเสร็จกระดาษเล่มเดิมได้</div>
       </div><button class="btn green" id="stSave" style="margin-top:12px" ${ro()}>บันทึก</button></div>
       <div class="card"><h2>เครื่องหน้าร้าน</h2>
         <button class="btn purple" id="dvAdd" ${ro()}>+ ลงทะเบียนมือถือหน้าร้าน (สร้าง QR)</button>
@@ -648,7 +653,9 @@
           <td>${a.role === 'owner' ? '' : `<button class="btn sm red" data-ad="${esc(a.email)}">ลบ</button>`}</td></tr>`).join('')}</table></div>` : ''}`;
     $('stSave').onclick = async () => {
       const v = {};
-      ['schoolName', 'coopName', 'teacherName', 'directorName', 'sharePrice', 'yearStart', 'yearEnd'].forEach(k => { v[k] = $('s_' + k).value.trim(); });
+      ['schoolName', 'coopName', 'teacherName', 'directorName', 'sharePrice', 'yearStart', 'yearEnd', 'coopAddress', 'rcptBook', 'rcptNext', 'rcptPerBook'].forEach(k => { v[k] = $('s_' + k).value.trim(); });
+      if (!['rcptBook', 'rcptNext', 'rcptPerBook'].every(k => /^\d+$/.test(v[k]) && Number(v[k]) > 0)) return toast('เล่มที่ เลขที่ และจำนวนใบต่อเล่ม ต้องเป็นตัวเลข', 'warning');
+      if (Number(v.rcptNext) > Number(v.rcptPerBook)) return toast('เลขที่ถัดไปต้องไม่เกินจำนวนใบต่อเล่ม', 'warning');
       if (v.sharePrice && !(num(v.sharePrice) > 0)) return toast('ราคาหุ้นต้องเป็นตัวเลข', 'warning');
       if (![v.yearStart, v.yearEnd].every(x => /^\d{2}-\d{2}$/.test(x))) return toast('วันเปิด/ปิดปีการศึกษาใช้รูปแบบ เดือน-วัน เช่น 05-16', 'warning');
       await save('saveSettings', { settings: v }, 'บันทึกแล้ว');
@@ -779,19 +786,15 @@
   }
 
   function finReceipt(txs) {
-    const st = S.settings, R = R$();
-    const one = (copy) => `<div style="border:1px solid #000;padding:10pt 14pt;margin-bottom:10pt">
-      ${R.head(st, txs.length > 1 ? 'ใบสำคัญรับ–จ่ายเงิน (ปิดบัญชีสมาชิก)' : (Number(txs[0].amount) >= 0 ? 'ใบเสร็จรับเงิน' : 'ใบสำคัญจ่ายเงิน'), '')}
-      <div style="display:flex;justify-content:space-between"><span>เลขที่ ${txs.map(t => esc(t.id)).join(', ')}</span><span>${R.longDate(txs[0].date)} เวลา ${esc(String(txs[0].time).slice(0, 5))} น.</span></div>
-      <div>สมาชิกเลขที่ <b>${esc(txs[0].memberId)}</b> ชื่อ <b>${esc(txs[0].memberName)}</b></div>
-      <table class="g" style="margin-top:6pt"><tr><th>รายการ</th><th>จำนวน</th><th>รับ (บาท)</th><th>จ่าย (บาท)</th><th>คงเหลือ</th></tr>
-      ${txs.map(t => `<tr><td>${esc(t.account)}: ${esc(t.type)}${t.note ? ' <span class="note">' + esc(t.note) + '</span>' : ''}</td><td class="c">${t.account === 'หุ้น' ? Math.abs(t.shares) + ' หุ้น' : ''}</td>
-        <td class="n">${Number(t.amount) > 0 ? money2(t.amount) : ''}</td><td class="n">${Number(t.amount) < 0 ? money2(-t.amount) : ''}</td><td class="n">${t.account === 'หุ้น' ? t.sharesBal + ' หุ้น' : money2(t.balance)}</td></tr>`).join('')}
-      </table>
-      <div style="margin-top:4pt">(${bahtText(Math.abs(txs.reduce((a, t) => a + Number(t.amount), 0)))})</div>
-      ${R.sigBlock([[txs[0].memberName, Number(txs[0].amount) >= 0 ? 'ผู้ฝาก / ผู้ชำระเงิน' : 'ผู้รับเงิน'], ['', 'เหรัญญิก'], [st.teacherName, 'ครูผู้ดูแลสหกรณ์']])}
-      <div class="note" style="text-align:right">${copy}</div></div>`;
-    R.printDoc({ file: 'ใบเสร็จ_' + txs[0].id, html: one('ต้นฉบับ (สมาชิก)') + one('สำเนา (สหกรณ์)') });
+    // ใช้แบบฟอร์มเดียวกับใบเสร็จรับเงินของสหกรณ์
+    const net = txs.reduce((a, t) => a + Number(t.amount), 0), pay = net < 0;
+    const rc = {
+      id: txs.map(t => t.id).join(', '), book: '', no: txs.map(t => t.id).join(', '), date: txs[0].date, payer: txs[0].memberName, memberNo: txs[0].memberId,
+      address: 'โรงเรียน' + String(S.settings.schoolName || '').replace(/^โรงเรียน/, ''), total: Math.abs(net), status: '',
+      items: txs.map(t => ({ name: `${t.account === 'เงินออม' ? 'เงินฝากออมทรัพย์' : t.account}: ${t.type}${Number(t.amount) < 0 ? ' (จ่าย)' : ''}${t.note ? ' – ' + t.note : ''}`, unit: '', qty: t.account === 'หุ้น' ? Math.abs(t.shares) : '', price: t.account === 'หุ้น' && t.shares ? Math.abs(t.amount / t.shares) : '', amount: Math.abs(Number(t.amount)) })),
+    };
+    const opt = { title: txs.length > 1 ? 'ใบสำคัญรับ–จ่ายเงิน (ปิดบัญชีสมาชิก)' : pay ? 'ใบสำคัญจ่ายเงิน' : 'ใบเสร็จรับเงิน', payLabel: pay ? 'จ่ายให้' : 'รับจาก', signLabel: pay ? 'ผู้รับเงิน (สมาชิก)' : 'ผู้รับเงิน' };
+    R$().printDoc({ file: 'ใบเสร็จ_' + txs[0].id, html: `<style>${RC_CSS}</style>` + receiptHtml(rc, Object.assign({ copy: 'ต้นฉบับ (สมาชิก)' }, opt)) + receiptHtml(rc, Object.assign({ copy: 'สำเนา (สหกรณ์)' }, opt)) });
   }
 
   async function finMember(id) {
@@ -945,6 +948,410 @@
     };
   }
 
+  /* ---------------- สมุดเงินสด ---------------- */
+  const MONTHS_S = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  const MONTHS_L = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+  const ymLabel = ym => MONTHS_S[Number(ym.slice(5, 7)) - 1] + ' ' + String(Number(ym.slice(0, 4)) + 543).slice(2);
+  const lastDay = ym => new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+  const m2 = v => (Number(v) ? Number(v).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
+  const IN_COLS = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
+  const OUT_COLS = ['N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'AA'];
+  let BK = null, bookMonth = '';
+
+  async function book() {
+    BK = await call('bookInit');
+    if (!BK.current) return bookSetup();
+    const cur = BK.current, bal = BK.balance || { cash: 0, bank: 0 };
+    const today = ymd();
+    if (!bookMonth) bookMonth = (today >= cur.start && today <= cur.end ? today : cur.start).slice(0, 7);
+    const left = Math.round((new Date(cur.end) - new Date(today)) / 86400000);
+    $('content').innerHTML = `<h2 class="page">📒 สมุดเงินสด</h2>
+      <div class="kpis">
+        <div class="kpi k1"><div class="ki">💵</div><div><div class="k">เงินสดคงเหลือ (ตามสมุด)</div><div class="v">${baht(bal.cash)}</div><div class="s">ณ ${thaiDate(today)}</div></div></div>
+        <div class="kpi k2"><div class="ki">🏦</div><div><div class="k">เงินฝากธนาคาร</div><div class="v">${baht(bal.bank)}</div><div class="s">รวมดอกเบี้ยที่บันทึกแล้ว</div></div></div>
+        <div class="kpi k3"><div class="ki">📅</div><div><div class="k">${esc(cur.name)}</div><div class="v" style="font-size:18px">${thaiDate(cur.start)} – ${thaiDate(cur.end)}</div><div class="s">${left >= 0 ? 'เหลืออีก ' + left + ' วัน' : 'เลยวันสิ้นสุดแล้ว ' + (-left) + ' วัน'}</div></div></div>
+      </div>
+      ${left < 0 ? '<div class="card wbanner">⚠️ เลยวันสิ้นสุดปีบัญชีแล้ว รายการใหม่จะไม่อยู่ในปีใด ให้กด "ปิดปีและเริ่มปีใหม่" หรือ "แก้ไขปีบัญชี" เพื่อเลื่อนวันสิ้นสุด</div>' : ''}
+      <div class="card"><div class="row wrap">
+        ${can() ? '<button class="btn green" id="bkAdd">➕ บันทึกรับ–จ่ายอื่น</button>' : ''}
+        <button class="btn" id="bkCount">🧮 ตรวจนับเงินสด</button>
+        <button class="btn yellow" id="bkXls">📥 ดาวน์โหลด Excel แบบ กพด.</button>
+        <span class="grow"></span>
+        ${can() ? '<button class="btn" id="bkEdit">⚙️ แก้ไขปีบัญชี</button><button class="btn red" id="bkClose">🔒 ปิดปีและเริ่มปีใหม่</button>' : ''}
+      </div></div>
+      <div class="card"><div class="row wrap"><h2 style="margin:0">รายวัน</h2><span class="grow"></span><label>เดือน <input type="month" id="bkMonth" value="${bookMonth}"></label></div>
+        <div id="bkTable" style="overflow:auto;margin-top:10px"><p class="muted">กำลังโหลด…</p></div></div>
+      <div class="card"><h2>รายการรับ–จ่ายอื่นล่าสุด</h2><div style="overflow:auto"><table class="t">
+        <tr><th>วันที่</th><th>เลขที่</th><th>รายการ</th><th>รายละเอียด</th><th class="r">จำนวนเงิน</th><th>ผู้บันทึก</th><th></th></tr>
+        ${BK.recent.map(t => `<tr class="${t.status ? 'muted' : ''}"><td class="nowrap">${thaiDate(t.date)} ${esc(String(t.time).slice(0, 5))}</td><td>${esc(t.id)}</td><td>${esc(t.kind)}${t.status ? ' <span class="tag red">ยกเลิก</span>' : ''}</td>
+          <td>${esc(t.note)}${t.voidReason ? `<br><span class="small">เหตุผลยกเลิก: ${esc(t.voidReason)}</span>` : ''}</td><td class="r">${m2(t.amount)}</td><td class="small">${esc(String(t.by).split('@')[0])}</td>
+          <td>${can() && !t.status ? `<button class="btn sm red" data-cv="${esc(t.id)}">ยกเลิก</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มี · รายการหุ้นและเงินออมดูได้ที่เมนู หุ้นและเงินออม</td></tr>'}
+      </table></div><p class="small muted">ยอดขายและการรับสินค้าเข้าลงสมุดให้อัตโนมัติ ไม่ต้องบันทึกที่นี่</p></div>`;
+    $('bkMonth').onchange = e => { bookMonth = e.target.value; bookTable(); };
+    if ($('bkAdd')) $('bkAdd').onclick = bookAddTx;
+    $('bkCount').onclick = bookCount;
+    $('bkXls').onclick = bookExport;
+    if ($('bkEdit')) $('bkEdit').onclick = bookEditPeriod;
+    if ($('bkClose')) $('bkClose').onclick = bookClosePeriod;
+    $('content').querySelectorAll('[data-cv]').forEach(b => b.onclick = async () => {
+      const { value: reason } = await Swal.fire({ icon: 'warning', title: 'ยกเลิกรายการ ' + b.dataset.cv, input: 'text', inputPlaceholder: 'เหตุผล เช่น บันทึกซ้ำ', showCancelButton: true, confirmButtonText: 'ยกเลิกรายการ', cancelButtonText: 'ปิด', confirmButtonColor: '#c62828', preConfirm: v => (String(v || '').trim() ? v : Swal.showValidationMessage('ต้องระบุเหตุผล')) });
+      if (!reason) return;
+      try { await save('cashVoid', { id: b.dataset.cv, reason }, 'ยกเลิกแล้ว'); } catch (e) { return; }
+      book();
+    });
+    bookTable();
+  }
+
+  function bookSetup() {
+    const today = ymd();
+    $('content').innerHTML = `<h2 class="page">📒 สมุดเงินสด · เริ่มใช้งาน</h2>
+      <div class="card"><p style="margin-top:0">กรอกครั้งเดียวในวันที่เริ่มใช้ระบบ ใช้ยอด <b>ต่อจากสมุดเงินสด Excel เดิม</b> (เงินสดคงเหลือวันสุดท้ายที่จดใน Excel)</p>
+        <div class="formgrid">
+          <div class="full"><label class="f">ชื่อปีบัญชี</label><input type="text" id="psName" placeholder="เช่น ปีการศึกษา 2569"></div>
+          <div><label class="f">วันเริ่มใช้ระบบ (วันแรกของปีในระบบ)</label><input type="date" id="psStart" value="${today}"></div>
+          <div><label class="f">วันสิ้นสุดปีบัญชี (วันสุดท้ายที่ขาย/ส่งยอด กพด.)</label><input type="date" id="psEnd"></div>
+          <div><label class="f">เงินสดยกมา (บาท)</label><input type="number" id="psCash" min="0" step="any" placeholder="0.00"></div>
+          <div><label class="f">เงินฝากธนาคารยกมา (บาท)</label><input type="number" id="psBank" min="0" step="any" placeholder="0.00"></div>
+        </div>
+        <p class="small muted">สต็อกสินค้ายกมา บันทึกที่เมนู 📥 รับสินค้าเข้า (เลือก "ยอดยกมา") · หุ้นและเงินออมยกมา นำเข้าที่เมนู 🏦 หุ้นและเงินออม · ปีถัดไประบบจะต่อจากปีนี้ให้อัตโนมัติ</p>
+        ${can() ? '<button class="btn green" id="psSave">✅ เริ่มใช้งานสมุดเงินสด</button>' : '<p class="muted">รอแอดมินตั้งค่า</p>'}</div>`;
+    if (!$('psSave')) return;
+    $('psSave').onclick = async () => {
+      const v = { name: $('psName').value.trim(), start: $('psStart').value, end: $('psEnd').value, openCash: $('psCash').value || 0, openBank: $('psBank').value || 0 };
+      if (!v.start || !v.end) return toast('กรอกวันเริ่มและวันสิ้นสุด', 'warning');
+      if (v.end < v.start) return toast('วันสิ้นสุดต้องไม่ก่อนวันเริ่ม', 'warning');
+      const c = await Swal.fire({ icon: 'question', title: 'ยืนยันยอดยกมา', html: `${esc(v.name || '')}<br>${thaiDate(v.start)} – ${thaiDate(v.end)}<br>เงินสด <b>${baht(num(v.openCash))}</b> · ธนาคาร <b>${baht(num(v.openBank))}</b><br><span class="small muted">แก้ยอดยกมาได้ภายหลังในปีแรก ถ้ากรอกผิด</span>`, showCancelButton: true, confirmButtonText: 'เริ่มใช้งาน', cancelButtonText: 'แก้ไข' });
+      if (!c.isConfirmed) return;
+      try { await save('periodOpen', v, 'เริ่มใช้งานแล้ว'); } catch (e) { return; }
+      book();
+    };
+  }
+
+  async function bookTable() {
+    const ym = bookMonth, from = ym + '-01', to = ym + '-' + String(lastDay(ym)).padStart(2, '0');
+    let R; try { R = await call('cashBook', { from, to }); } catch (e) { $('bkTable').innerHTML = ''; return alertErr(e); }
+    const sum = (x, cols) => cols.reduce((a, c) => a + (x.c[c] || 0), 0);
+    const row = (lbl, x, bal, bold) => `<tr class="${bold ? 'b' : ''}"><td class="nowrap">${lbl}</td><td class="r">${m2(sum(x, ['B', 'C', 'D', 'E']))}</td><td class="r">${m2(sum(x, ['F', 'G', 'H', 'I']))}</td><td class="r">${m2(sum(x, ['J', 'K', 'L']))}</td><td class="r b">${m2(sum(x, IN_COLS))}</td>
+      <td class="r">${m2(sum(x, ['N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U']))}</td><td class="r">${m2(sum(x, ['V', 'W', 'X', 'Y', 'AA']))}${x.notes && x.notes.length ? `<div class="small muted">${esc(x.notes.join(', '))}</div>` : ''}</td><td class="r b">${m2(sum(x, OUT_COLS))}</td><td class="r b">${bal === '' ? '' : Number(bal).toLocaleString('th-TH', { minimumFractionDigits: 2 })}</td></tr>`;
+    $('bkTable').innerHTML = `<table class="t"><tr><th>วันที่</th><th class="r">ขาย นร./ครู/ชุมชน</th><th class="r">ขายอาหารกลางวัน</th><th class="r">หุ้น/รับฝาก/ถอนธ.</th><th class="r">รวมรับ</th><th class="r">ซื้อสินค้า</th><th class="r">คืนหุ้น/ถอนออม/ฝากธ./อื่นๆ</th><th class="r">รวมจ่าย</th><th class="r">คงเหลือ</th></tr>
+      <tr><td>ยอดยกมา</td><td colspan="7"></td><td class="r b">${Number(R.openCash).toLocaleString('th-TH', { minimumFractionDigits: 2 })}</td></tr>
+      ${R.days.map(x => row(thaiDate(x.date), x, x.cashBal)).join('') || '<tr><td colspan="9" class="muted">ไม่มีรายการในเดือนนี้</td></tr>'}
+      ${row('รวมเดือนนี้', { c: R.totals }, R.closeCash, true)}</table>
+      <p class="small muted">เงินฝากธนาคารสิ้นเดือน ${baht(R.closeBank)}${R.interest ? ' · ดอกเบี้ยเดือนนี้ ' + baht(R.interest) : ''}</p>`;
+  }
+
+  const FIN_KIND = { 'รับค่าหุ้น': ['หุ้น', 'ซื้อหุ้น'], 'รับฝากเงินออม': ['เงินออม', 'ฝาก'], 'ถอนเงินออม': ['เงินออม', 'ถอน'], 'คืนค่าหุ้น': ['หุ้น', 'คืนหุ้น'] };
+  async function bookAddTx() {
+    const groups = [
+      ['👦 นักเรียน (เลือกชื่อ)', ['รับค่าหุ้น', 'รับฝากเงินออม', 'ถอนเงินออม', 'คืนค่าหุ้น']],
+      ['🏦 ธนาคาร', ['ฝากธนาคาร', 'ถอนเงินธนาคาร', 'ดอกเบี้ยธนาคาร']],
+      ['🧾 รายจ่าย', ['ค่าหีบห่อ', 'จ่ายอื่นๆ']],
+    ];
+    const hint = { 'ดอกเบี้ยธนาคาร': 'เข้าบัญชีธนาคาร ไม่กระทบเงินสด', 'จ่ายอื่นๆ': 'เช่น ค่าหลอดไฟ แฟ้มเอกสาร (ระบุรายละเอียด)', 'ฝากธนาคาร': 'เงินสดลด เงินฝากเพิ่ม', 'ถอนเงินธนาคาร': 'เงินฝากลด เงินสดเพิ่ม' };
+    const members = sortMembers(S.members.filter(m => (m.status || 'ปกติ') === 'ปกติ'));
+    let kind = '';
+    const r = await Swal.fire({
+      title: 'บันทึกรับ–จ่ายอื่น', width: 620, focusConfirm: false,
+      html: `<div style="text-align:left">${groups.map(([g, ks]) => `<div class="small muted" style="margin:8px 0 4px">${g}</div><div class="chips">${ks.map(k => `<button type="button" class="chip" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>`).join('')}
+        <div id="btHint" class="small" style="margin-top:8px;min-height:18px;color:#6a1b9a"></div>
+        <div id="btMemBox" hidden><label class="f">นักเรียน</label><input type="text" id="btMem" list="btMemList" placeholder="พิมพ์เลขที่หรือชื่อ"><datalist id="btMemList">${members.map(m => `<option value="${esc(m.id)} ${esc(m.name)}">`).join('')}</datalist></div>
+        <label class="f" id="btAmtLbl">จำนวนเงิน (บาท)</label><input type="number" id="btAmt" min="0" step="any" inputmode="decimal">
+        <div id="btCalc" class="small muted" style="min-height:16px"></div>
+        <label class="f">รายละเอียด</label><input type="text" id="btNote" placeholder="ไม่บังคับ (ยกเว้น จ่ายอื่นๆ)"></div>`,
+      showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก',
+      didOpen: () => {
+        document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
+          kind = b.dataset.k;
+          document.querySelectorAll('[data-k]').forEach(x => x.classList.toggle('on', x === b));
+          $('btMemBox').hidden = !FIN_KIND[kind];
+          const isShare = FIN_KIND[kind] && FIN_KIND[kind][0] === 'หุ้น';
+          $('btAmtLbl').textContent = isShare ? 'จำนวนหุ้น' : 'จำนวนเงิน (บาท)';
+          $('btHint').textContent = hint[kind] || (isShare ? `หุ้นละ ${S.settings.sharePrice || '?'} บาท` : '');
+          $('btAmt').oninput();
+        });
+        $('btAmt').oninput = () => {
+          const v = Number($('btAmt').value || 0), isShare = FIN_KIND[kind] && FIN_KIND[kind][0] === 'หุ้น';
+          $('btCalc').textContent = !v ? '' : isShare ? `= ${m2(v * num(S.settings.sharePrice))} บาท` : bahtText(v);
+        };
+      },
+      preConfirm: () => {
+        if (!kind) return Swal.showValidationMessage('เลือกประเภทรายการ');
+        const v = Number($('btAmt').value || 0);
+        if (!(v > 0)) return Swal.showValidationMessage('กรอกจำนวนให้ถูกต้อง');
+        let memberId = '';
+        if (FIN_KIND[kind]) {
+          memberId = String($('btMem').value || '').trim().split(' ')[0];
+          if (!S.members.some(m => m.id === memberId)) return Swal.showValidationMessage('เลือกนักเรียนจากรายชื่อ');
+          if (FIN_KIND[kind][0] === 'หุ้น' && Math.floor(v) !== v) return Swal.showValidationMessage('จำนวนหุ้นต้องเป็นจำนวนเต็ม');
+        }
+        const note = $('btNote').value.trim();
+        if (kind === 'จ่ายอื่นๆ' && !note) return Swal.showValidationMessage('ระบุรายละเอียดของรายจ่าย');
+        return { v, memberId, note };
+      },
+    });
+    if (!r.isConfirmed) return;
+    const { v, memberId, note } = r.value;
+    try {
+      if (FIN_KIND[kind]) {
+        const [account, type] = FIN_KIND[kind];
+        const res = await save('finTx', { memberId, account, type, shares: account === 'หุ้น' ? v : 0, amount: account === 'หุ้น' ? 0 : v, note });
+        await finReceiptAsk([res.tx]);
+      } else await save('cashTx', { kind, amount: v, note }, 'บันทึกแล้ว');
+    } catch (e) { return; }
+    book();
+  }
+
+  async function bookCount() {
+    const bal = (BK.balance || {}).cash || 0;
+    const { value } = await Swal.fire({ title: '🧮 ตรวจนับเงินสด', html: `เงินสดตามสมุด <b>${baht(bal)}</b><br><span class="small muted">นับเงินสดที่มีอยู่จริงทั้งหมด แล้วกรอกด้านล่าง</span>`, input: 'number', inputAttributes: { step: 'any', min: 0 }, showCancelButton: true, confirmButtonText: 'ตรวจ', cancelButtonText: 'ปิด' });
+    if (value === undefined || value === null || value === '') return;
+    const diff = Math.round((num(value) - bal) * 100) / 100;
+    Swal.fire({ icon: diff === 0 ? 'success' : 'warning', title: diff === 0 ? 'ตรงกับสมุด ✓' : diff > 0 ? `เงินเกิน ${baht(diff)}` : `เงินขาด ${baht(-diff)}`, html: diff === 0 ? '' : 'ตรวจว่ามีรายการที่ยังไม่ได้บันทึกหรือไม่ เช่น รับสินค้าเข้า ค่าใช้จ่ายอื่น ฝาก/ถอนธนาคาร', confirmButtonText: 'ตกลง' });
+  }
+
+  async function bookEditPeriod() {
+    const cur = BK.current, first = BK.periods[0] && BK.periods[0].id === cur.id;
+    const r = await Swal.fire({ title: 'แก้ไขปีบัญชี', focusConfirm: false, html: `<div style="text-align:left"><label class="f">ชื่อปีบัญชี</label><input type="text" id="peName" value="${esc(cur.name)}">
+        <label class="f">วันสิ้นสุด</label><input type="date" id="peEnd" value="${cur.end}">
+        ${first ? `<label class="f">เงินสดยกมา</label><input type="number" id="peCash" step="any" value="${num(cur.openCash)}"><label class="f">เงินฝากธนาคารยกมา</label><input type="number" id="peBank" step="any" value="${num(cur.openBank)}">` : '<p class="small muted">ยอดยกมาของปีนี้มาจากการปิดปีก่อน แก้ไม่ได้</p>'}</div>`,
+      showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก',
+      preConfirm: () => ({ id: cur.id, name: $('peName').value.trim(), end: $('peEnd').value, ...(first ? { openCash: $('peCash').value || 0, openBank: $('peBank').value || 0 } : {}) }) });
+    if (!r.isConfirmed) return;
+    try { await save('periodUpdate', r.value, 'บันทึกแล้ว'); } catch (e) { return; }
+    book();
+  }
+
+  async function bookClosePeriod() {
+    const cur = BK.current;
+    const next = new Date(cur.end + 'T00:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
+    const ns = next.toISOString().slice(0, 10);
+    const r = await Swal.fire({ icon: 'warning', title: 'ปิด ' + cur.name + ' และเริ่มปีใหม่', focusConfirm: false,
+      html: `<div style="text-align:left">ปิดปีถึงวันที่ <b>${thaiDate(cur.end)}</b> ระบบจะยกเงินสดและเงินฝากธนาคารคงเหลือไปเป็นยอดยกมาของปีใหม่ให้เอง <b>ปีที่ปิดแล้วแก้ไขไม่ได้</b> (ควรดาวน์โหลด Excel ส่ง กพด. ก่อน)
+        <label class="f" style="margin-top:10px">ชื่อปีใหม่</label><input type="text" id="pcName" placeholder="เช่น ปีการศึกษา 2570">
+        <label class="f">ปีใหม่เริ่ม</label><input type="date" value="${ns}" disabled>
+        <label class="f">ปีใหม่สิ้นสุด</label><input type="date" id="pcEnd"></div>`,
+      showCancelButton: true, confirmButtonText: 'ปิดปี', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828',
+      preConfirm: () => { const e = $('pcEnd').value; if (!e || e < ns) return Swal.showValidationMessage('กรอกวันสิ้นสุดของปีใหม่ (หลัง ' + thaiDate(cur.end) + ')'); return { id: cur.id, newEnd: e, newName: $('pcName').value.trim() }; } });
+    if (!r.isConfirmed) return;
+    let res; try { res = await save('periodClose', r.value); } catch (e) { return; }
+    await Swal.fire({ icon: 'success', title: 'ปิดปีแล้ว', html: `ยกไปปีใหม่: เงินสด <b>${baht(res.opened.openCash)}</b> · ธนาคาร <b>${baht(res.opened.openBank)}</b>` });
+    bookMonth = ''; book();
+  }
+
+  /* ---- Excel แบบสมุดเงินสด กพด. ---- */
+  async function bookExport() {
+    const opts = {}; BK.periods.forEach(p => { opts[p.id] = `${p.name} (${thaiDate(p.start)} – ${thaiDate(p.end)})`; });
+    opts.month = 'เฉพาะเดือนที่เลือกในตาราง (' + ymLabel(bookMonth) + ')';
+    const { value: pick } = await Swal.fire({ title: 'ดาวน์โหลดสมุดเงินสด', input: 'select', inputOptions: opts, inputValue: BK.current.id, showCancelButton: true, confirmButtonText: 'ดาวน์โหลด', cancelButtonText: 'ยกเลิก' });
+    if (!pick) return;
+    let from, to, title;
+    if (pick === 'month') { from = bookMonth + '-01'; to = bookMonth + '-' + String(lastDay(bookMonth)).padStart(2, '0'); title = ymLabel(bookMonth); }
+    else { const p = BK.periods.find(x => x.id === pick); from = p.start; to = p.end; title = p.name; }
+    busy('กำลังสร้างไฟล์ Excel…');
+    try {
+      const R = await call('cashBook', { from, to });
+      const blob = XLSX.build(cashBookSheets(R, from, to, title));
+      Swal.close();
+      XLSX.download(blob, 'สมุดเงินสด_' + title.replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx');
+    } catch (e) { Swal.close(); alertErr(e); }
+  }
+
+  function cashBookSheets(R, from, to, title) {
+    const st = R.settings || S.settings;
+    const byDate = {}; R.days.forEach(d => { byDate[d.date] = d; });
+    // เดือนที่มีรายการ (ข้ามเดือนที่ไม่มีความเคลื่อนไหว เช่น ปิดเทอม)
+    const months = [...new Set(R.days.map(d => d.date.slice(0, 7)))].sort();
+    if (!months.length) months.push(from.slice(0, 7));
+    const COLS = IN_COLS.concat(['M'], OUT_COLS.slice(0, 12), ['Z', 'AA', 'AB', 'AC']);
+    const all = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'AA', 'AB'];
+    const sheets = [];
+    let bal = R.openCash, prevName = null;
+    const cum = {};
+    months.forEach(ym => {
+      const name = ymLabel(ym), cells = [], put = (ref, v, s, f) => cells.push({ ref, v, s, f });
+      put('A1', 'รับ', 1); put('N1', 'จ่าย', 1);
+      put('A2', 'ว/ด/ป', 1); put('B2', 'สมาชิก', 1); put('F2', 'อาหารกลางวัน', 1); put('J2', 'อื่นๆ', 1); put('M2', 'รวมรับ', 1);
+      put('N2', 'สมาชิก', 1); put('R2', 'อาหารกลางวัน', 1); put('V2', 'อื่นๆ', 1); put('Y2', '', 1); put('Z2', 'ค่าใช้จ่ายอื่น', 1); put('AB2', 'รวมจ่าย', 1); put('AC2', 'คงเหลือ', 1);
+      const L3 = { A: name, B: 'ทั่วไป', C: 'ไข่', D: 'ปลา', E: 'ผัก', F: 'ทั่วไป', G: 'ไข่', H: 'ปลา', I: 'ผัก', J: 'หุ้น', K: 'รับฝาก', L: 'ถอนธนาคาร', M: '', N: 'ทั่วไป', O: 'ไข่', P: 'ปลา', Q: 'ผัก', R: 'ทั่วไป', S: 'ไข่', T: 'ปลา', U: 'ผัก', V: 'หุ้น', W: 'ฝากออม', X: 'ฝากธนาคาร', Y: 'หีบห่อ', Z: 'อื่นๆ', AA: 'บาท', AB: '', AC: '' };
+      Object.keys(L3).forEach(c => put(c + '3', L3[c], 1));
+      put('A4', 'ยอดยกมา', 5);
+      for (const c of all) if (c !== 'M' && c !== 'AB') put(c + '4', '', 2);
+      put('M4', '', 2); put('AB4', '', 2);
+      if (prevName) put('AC4', bal, 3, `='${prevName}'!AC35`); else put('AC4', bal, 3);
+      const nDays = lastDay(ym), tot = {};
+      for (let d = 1; d <= 31; d++) {
+        const r = 4 + d, date = ym + '-' + String(d).padStart(2, '0'), x = d <= nDays ? byDate[date] : null;
+        put('A' + r, d <= nDays ? d : '', 5);
+        let inn = 0, out = 0;
+        all.forEach(c => {
+          if (c === 'M' || c === 'AB' || c === 'Z') return;
+          const v = x && x.c[c] ? x.c[c] : '';
+          if (v) { tot[c] = (tot[c] || 0) + v; if (IN_COLS.includes(c)) inn += v; else out += v; }
+          put(c + r, v, 2);
+        });
+        put('Z' + r, x && x.notes.length ? x.notes.join(', ') : '', 4);
+        inn = Math.round(inn * 100) / 100; out = Math.round(out * 100) / 100;
+        bal = Math.round((bal + inn - out) * 100) / 100;
+        put('M' + r, inn, 3, `=SUM(B${r}:L${r})`); put('AB' + r, out, 3, `=SUM(N${r}:AA${r})`);
+        put('AC' + r, bal, 3, `=(AC${r - 1}+M${r})-AB${r}`);
+      }
+      put('A36', 'รวม', 5); put('A37', 'ยกมา', 5); put('A38', 'ยกไป', 5);
+      const sumIn = IN_COLS.reduce((a, c) => a + (tot[c] || 0), 0), sumOut = OUT_COLS.reduce((a, c) => a + (tot[c] || 0), 0);
+      all.forEach(c => {
+        if (c === 'Z') { put('Z36', '', 4); put('Z37', '', 4); put('Z38', '', 4); return; }
+        const t = c === 'M' ? sumIn : c === 'AB' ? sumOut : (tot[c] || 0);
+        const prev = cum[c] || 0;
+        put(c + '36', Math.round(t * 100) / 100, 3, c === 'M' ? '=SUM(B36:L36)' : c === 'AB' ? '=SUM(N36:AA36)' : `=SUM(${c}5:${c}35)`);
+        if (prevName) put(c + '37', Math.round(prev * 100) / 100, 3, `='${prevName}'!${c}38`); else put(c + '37', 0, 3);
+        cum[c] = Math.round((prev + t) * 100) / 100;
+        put(c + '38', cum[c], 3, `=SUM(${c}36:${c}37)`);
+      });
+      put('AC36', '', 3); put('AC37', '', 3); put('AC38', bal, 3, '=AC35');
+      const widths = [7].concat(Array(25).fill(9)); widths[25] = 16; widths[26] = 9; widths[27] = 10; widths[28] = 11;
+      sheets.push({ name, cells, cols: widths, freeze: 4, landscape: true,
+        merges: ['A1:L1', 'N1:AA1', 'B2:E2', 'F2:I2', 'J2:L2', 'N2:Q2', 'R2:U2', 'V2:Y2', 'Z2:AA2', 'M2:M3', 'AB2:AB3', 'AC2:AC3'] });
+      prevName = name;
+    });
+    sheets.push(cashSummarySheet(R, from, to, title, st));
+    return sheets;
+  }
+
+  function cashSummarySheet(R, from, to, title, st) {
+    const T = R.totals, g = c => T[c] || 0, cells = [], put = (ref, v, s) => cells.push({ ref, v, s });
+    put('A1', (st.coopName || 'สหกรณ์นักเรียน') + ' ' + (st.schoolName || ''), 6);
+    put('A2', 'สรุปรายรับ – รายจ่าย ' + title, 6);
+    put('A3', `ตั้งแต่วันที่ ${thaiDate(from, { month: 'long' })} ถึงวันที่ ${thaiDate(to, { month: 'long' })}`, 6);
+    put('A5', 'รายรับ', 1); put('B5', 'จำนวนเงิน', 1); put('D5', 'รายจ่าย', 1); put('E5', 'จำนวนเงิน', 1);
+    const inc = [['ขายสินค้าสมาชิกและอื่นๆ', null], ['   สินค้าทั่วไป', g('B')], ['   ไข่ไก่', g('C')], ['   ปลา', g('D')], ['   พืชผัก', g('E')],
+      ['ขายสินค้าอาหารกลางวัน', null], ['   สินค้าทั่วไป', g('F')], ['   ไข่ไก่', g('G')], ['   ปลา', g('H')], ['   พืชผัก', g('I')],
+      ['รับค่าหุ้น', g('J')], ['รับเงินฝากออมทรัพย์', g('K')], ['ถอนเงินฝากธนาคาร', g('L')]];
+    const exp = [['ซื้อสินค้าทั่วไป', g('N') + g('R')], ['ซื้อไข่ไก่', g('O') + g('S')], ['ซื้อปลา', g('P') + g('T')], ['ซื้อพืชผัก', g('Q') + g('U')],
+      ['จ่ายคืนค่าหุ้น', g('V')], ['จ่ายเงินฝากออมทรัพย์', g('W')], ['นำเงินฝากธนาคาร', g('X')], ['ค่าหีบห่อ', g('Y')], ['ค่าใช้จ่ายอื่น', g('AA')]];
+    const n = Math.max(inc.length, exp.length);
+    for (let i = 0; i < n; i++) {
+      const r = 6 + i;
+      if (inc[i]) { put('A' + r, inc[i][0], inc[i][1] === null ? 5 : 4); put('B' + r, inc[i][1] === null ? '' : Math.round(inc[i][1] * 100) / 100, 2); } else { put('A' + r, '', 4); put('B' + r, '', 2); }
+      if (exp[i]) { put('D' + r, exp[i][0], 4); put('E' + r, Math.round(exp[i][1] * 100) / 100, 2); } else { put('D' + r, '', 4); put('E' + r, '', 2); }
+    }
+    const tin = IN_COLS.reduce((a, c) => a + g(c), 0), tout = OUT_COLS.reduce((a, c) => a + g(c), 0), r = 6 + n;
+    put('A' + r, 'รวมรับ', 5); put('B' + r, Math.round(tin * 100) / 100, 3); put('D' + r, 'รวมจ่าย', 5); put('E' + r, Math.round(tout * 100) / 100, 3);
+    put('A' + (r + 1), 'เงินสดคงเหลือยกมา', 5); put('B' + (r + 1), R.openCash, 3); put('D' + (r + 1), 'เงินสดคงเหลือยกไป', 5); put('E' + (r + 1), R.closeCash, 3);
+    put('A' + (r + 2), 'รวม', 5); put('B' + (r + 2), Math.round((tin + R.openCash) * 100) / 100, 3); put('D' + (r + 2), 'รวม', 5); put('E' + (r + 2), Math.round((tout + R.closeCash) * 100) / 100, 3);
+    put('A' + (r + 4), `เงินฝากธนาคาร: ยกมา ${m2(R.openBank) || '0.00'} บาท · ดอกเบี้ยรับ ${m2(R.interest) || '0.00'} บาท · ยกไป ${m2(R.closeBank) || '0.00'} บาท`);
+    put('A' + (r + 6), 'ลงชื่อ ............................................ ผู้จัดทำ'); put('D' + (r + 6), 'ลงชื่อ ............................................ ครูผู้ดูแลสหกรณ์');
+    put('D' + (r + 7), '(' + (st.teacherName || '............................................') + ')');
+    return { name: 'สรุปรับ-จ่าย', cells, cols: [30, 14, 3, 30, 14], merges: ['A1:E1', 'A2:E2', 'A3:E3'] };
+  }
+
+  /* ---------------- ใบเสร็จรับเงิน ---------------- */
+  let rcDate = '';
+  async function receipts() {
+    if (!rcDate) rcDate = ymd();
+    const D = await call('dayBills', { date: rcDate });
+    const mStart = rcDate.slice(0, 8) + '01', mEnd = rcDate.slice(0, 8) + String(lastDay(rcDate.slice(0, 7))).padStart(2, '0');
+    const L = await call('receiptList', { from: mStart, to: mEnd });
+    const who = b => b.custType === 'สมาชิก' ? `${esc(b.memberId)} ${esc(b.memberName)}` : b.custType === 'ทั่วไป' && b.memberName !== 'ทั่วไป' ? 'อื่นๆ: ' + esc(b.memberName) : esc(Coop.custLabel(b.custType));
+    $('content').innerHTML = `<h2 class="page">🧾 ใบเสร็จรับเงิน</h2>
+      <div class="card"><div class="row wrap"><label>วันที่ขาย <input type="date" id="rcDate" value="${rcDate}"></label>
+        <button class="btn sm" id="rcLunch">เลือกบิลอาหารกลางวันทั้งหมด</button><span class="grow"></span>
+        <span class="small muted">ใบถัดไป: เล่ม ${esc(D.next.book)} เลขที่ ${String(D.next.no).padStart(3, '0')}</span>
+        ${can() ? '<button class="btn green" id="rcIssue" disabled>🧾 ออกใบเสร็จจากบิลที่เลือก</button>' : ''}</div>
+        <div style="overflow:auto;margin-top:10px"><table class="t"><tr><th></th><th>เวลา</th><th>บิล</th><th>ผู้ซื้อ</th><th class="r">รายการ</th><th class="r">ยอดเงิน</th><th>ใบเสร็จ</th></tr>
+        ${D.bills.map(b => `<tr><td>${b.receipt ? '' : `<input type="checkbox" class="rcChk" value="${esc(b.billId)}" data-ct="${esc(b.custType)}">`}</td><td>${esc(String(b.time).slice(0, 5))}</td><td class="small">${esc(b.billId)}</td><td>${who(b)}</td><td class="r">${b.lines}</td><td class="r">${m2(b.total)}</td><td class="small">${b.receipt ? '✓ ' + esc(b.receipt) : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ไม่มีบิลในวันนี้</td></tr>'}
+        </table></div><div id="rcSel" class="small muted" style="margin-top:6px"></div></div>
+      <div class="card"><h2>ใบเสร็จเดือน${MONTHS_L[Number(rcDate.slice(5, 7)) - 1]}</h2><div style="overflow:auto"><table class="t">
+        <tr><th>เล่ม/เลขที่</th><th>วันที่</th><th>รับจาก</th><th class="r">จำนวนเงิน</th><th>พิมพ์</th><th></th></tr>
+        ${L.receipts.map(r => `<tr class="${r.status ? 'muted' : ''}"><td>${esc(r.book)}/${esc(r.no)}</td><td>${thaiDate(r.date)}</td><td>${esc(r.payer)}${r.status ? ` <span class="tag red">ยกเลิก</span><div class="small">${esc(r.voidReason)}</div>` : ''}</td><td class="r">${m2(r.total)}</td><td class="small">${num(r.prints)} ครั้ง</td>
+          <td class="nowrap"><button class="btn sm" data-rp="${esc(r.id)}">🖨️ พิมพ์</button>${can() && !r.status ? ` <button class="btn sm red" data-rx="${esc(r.id)}">ยกเลิก</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ยังไม่มีใบเสร็จเดือนนี้</td></tr>'}
+      </table></div><p class="small muted">ใบเสร็จลบไม่ได้ ถ้าออกผิดให้กด "ยกเลิก" พร้อมเหตุผล เลขที่นั้นยังอยู่ในประวัติเพื่อการตรวจสอบ</p></div>`;
+    $('rcDate').onchange = e => { rcDate = e.target.value || ymd(); receipts(); };
+    const sel = () => [...document.querySelectorAll('.rcChk:checked')];
+    const upd = () => {
+      const s = sel(), t = s.reduce((a, c) => a + num((D.bills.find(b => b.billId === c.value) || {}).total), 0);
+      if ($('rcIssue')) $('rcIssue').disabled = !s.length;
+      $('rcSel').textContent = s.length ? `เลือก ${s.length} บิล รวม ${baht(t)}` : '';
+    };
+    document.querySelectorAll('.rcChk').forEach(c => c.onchange = upd);
+    $('rcLunch').onclick = () => { document.querySelectorAll('.rcChk').forEach(c => { c.checked = c.dataset.ct === 'อาหารกลางวัน'; }); upd(); };
+    if ($('rcIssue')) $('rcIssue').onclick = () => receiptIssueDlg(sel().map(c => c.value), D);
+    $('content').querySelectorAll('[data-rp]').forEach(b => b.onclick = () => receiptPrint(L.receipts.find(r => r.id === b.dataset.rp)));
+    $('content').querySelectorAll('[data-rx]').forEach(b => b.onclick = async () => {
+      const { value: reason } = await Swal.fire({ icon: 'warning', title: 'ยกเลิกใบเสร็จ', input: 'text', inputPlaceholder: 'เหตุผล เช่น เขียนชื่อผิด', showCancelButton: true, confirmButtonText: 'ยกเลิกใบเสร็จ', cancelButtonText: 'ปิด', confirmButtonColor: '#c62828', preConfirm: v => (String(v || '').trim() ? v : Swal.showValidationMessage('ต้องระบุเหตุผล')) });
+      if (!reason) return;
+      try { await save('receiptVoid', { id: b.dataset.rx, reason }, 'ยกเลิกแล้ว'); } catch (e) { return; }
+      receipts();
+    });
+    upd();
+  }
+
+  async function receiptIssueDlg(ids, D) {
+    const bills = D.bills.filter(b => ids.includes(b.billId)), f = bills[0];
+    const school = 'โรงเรียน' + String(S.settings.schoolName || '').replace(/^โรงเรียน/, '');
+    const payer = f.custType === 'อาหารกลางวัน' ? 'โครงการอาหารกลางวัน' : f.custType === 'สมาชิก' ? f.memberName : f.custType === 'ทั่วไป' && f.memberName !== 'อื่นๆ' && f.memberName !== 'ทั่วไป' ? f.memberName : '';
+    const addr = ['อาหารกลางวัน', 'ครู'].includes(f.custType) ? school : '';
+    const total = bills.reduce((a, b) => a + num(b.total), 0);
+    const r = await Swal.fire({ title: 'ออกใบเสร็จรับเงิน', width: 560, focusConfirm: false,
+      html: `<div style="text-align:left"><div class="small muted">${bills.length} บิล · รวม <b>${baht(total)}</b> (${bahtText(total)})</div>
+        <label class="f">รับจาก</label><input type="text" id="riPayer" value="${esc(payer)}">
+        <label class="f">เลขที่สมาชิก</label><input type="text" id="riMem" value="${f.custType === 'สมาชิก' ? esc(f.memberId) : ''}">
+        <label class="f">ที่อยู่</label><input type="text" id="riAddr" value="${esc(addr)}">
+        <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="riManual" style="width:auto"> ระบุเล่มที่/เลขที่เอง <span class="small muted">(ไม่ติ๊ก = เล่ม ${esc(D.next.book)} เลขที่ ${String(D.next.no).padStart(3, '0')})</span></label>
+        <div class="row" id="riNums" hidden><input type="number" id="riBook" min="1" placeholder="เล่มที่" value="${esc(D.next.book)}"><input type="number" id="riNo" min="1" placeholder="เลขที่" value="${D.next.no}"></div></div>`,
+      showCancelButton: true, confirmButtonText: '🧾 ออกและพิมพ์', cancelButtonText: 'ยกเลิก',
+      didOpen: () => { $('riManual').onchange = e => { $('riNums').hidden = !e.target.checked; }; },
+      preConfirm: () => {
+        const o = { billIds: ids, payer: $('riPayer').value.trim(), memberNo: $('riMem').value.trim(), address: $('riAddr').value.trim() };
+        if (!o.payer) return Swal.showValidationMessage('กรอก "รับจาก"');
+        if ($('riManual').checked) { o.book = $('riBook').value; o.no = $('riNo').value; if (!(num(o.book) > 0) || !(num(o.no) > 0)) return Swal.showValidationMessage('กรอกเล่มที่และเลขที่'); }
+        return o;
+      } });
+    if (!r.isConfirmed) return;
+    let res; try { res = await save('receiptIssue', r.value, 'ออกใบเสร็จแล้ว'); } catch (e) { return; }
+    await receiptPrint(res.receipt);
+    receipts();
+  }
+
+  function receiptHtml(rc, opt) {
+    const st = S.settings, items = typeof rc.items === 'string' ? JSON.parse(rc.items || '[]') : rc.items;
+    const d = rc.date, dd = Number(d.slice(8)), mm = MONTHS_L[Number(d.slice(5, 7)) - 1], yy = Number(d.slice(0, 4)) + 543;
+    const split = v => { v = Math.round(num(v) * 100); return v ? [Math.floor(Math.abs(v) / 100).toLocaleString('th-TH'), String(Math.abs(v) % 100).padStart(2, '0')] : ['', '']; };
+    const rows = items.map((it, i) => { const [pb, ps] = it.price !== '' && it.price !== undefined ? split(it.price) : ['', '']; const [ab, as] = split(it.amount);
+      return `<tr><td class="c">${i + 1}</td><td>${esc(it.name)}${it.unit ? ' <span class="u">(' + esc(it.unit) + ')</span>' : ''}</td><td class="c">${it.qty === '' || it.qty === undefined ? '' : Number(it.qty).toLocaleString('th-TH')}</td><td class="n">${pb}</td><td class="s">${ps}</td><td class="n">${ab}</td><td class="s">${as}</td></tr>`; });
+    for (let i = items.length; i < 7; i++) rows.push('<tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>');
+    const [tb, ts] = split(rc.total);
+    const now = new Date(), stamp = `พิมพ์เมื่อ ${thaiDate(now, { day: 'numeric', month: 'short', year: 'numeric' })} เวลา ${now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })} น.`;
+    return `<div class="rc ${items.length > 10 ? 'dense' : ''}">
+      ${rc.status ? '<div class="void">ยกเลิก</div>' : ''}
+      <div class="corner">${opt.copy}${opt.reprint ? ' · พิมพ์ซ้ำครั้งที่ ' + opt.reprint : ''} · ${stamp}</div>
+      <div class="hd">${esc(st.coopName || 'กลุ่มกิจกรรมสหกรณ์นักเรียน')}<br>โรงเรียน<u>${esc(String(st.schoolName || '').replace(/^โรงเรียน/, ''))}</u> ${esc(st.coopAddress || '')}</div>
+      <div class="tt">${opt.title || 'ใบเสร็จรับเงิน'}</div>
+      <div class="ln"><span>${rc.book ? 'เล่มที่ <u>' + esc(rc.book) + '</u>' : ''}</span><span>วันที่ <u>&nbsp;${dd}&nbsp;</u> เดือน <u>&nbsp;${mm}&nbsp;</u> พ.ศ. <u>&nbsp;${yy}&nbsp;</u></span><span>เลขที่ <u>${esc(rc.no || rc.id)}</u></span></div>
+      <div class="ln"><span>${opt.payLabel || 'รับจาก'} <u>&nbsp;${esc(rc.payer || '')}&nbsp;</u></span><span>เลขที่สมาชิก <u>&nbsp;${esc(rc.memberNo || '')}&nbsp;</u></span></div>
+      <div class="ln"><span>ที่อยู่ <u>&nbsp;${esc(rc.address || '')}&nbsp;</u></span><span>ตามรายการ ดังนี้</span></div>
+      <table class="it"><colgroup><col style="width:8%"><col><col style="width:12%"><col style="width:11%"><col style="width:5%"><col style="width:13%"><col style="width:5%"></colgroup>
+        <tr><th>ลำดับที่</th><th>รายการ</th><th>จำนวนหน่วย</th><th colspan="2">ราคาต่อหน่วย</th><th colspan="2">จำนวนเงิน</th></tr>${rows.join('')}
+        <tr><td colspan="5" class="wd">(${bahtText(rc.total)})&nbsp;&nbsp;<b>รวมทั้งสิ้น (บาท)</b></td><td class="n b">${tb}</td><td class="s b">${ts}</td></tr></table>
+      <div class="foot"><div class="pay"><b>ชำระโดย</b><br>[&nbsp;&nbsp;&nbsp;] เงินสด<br>[&nbsp;&nbsp;&nbsp;] เงินฝากธนาคาร ชื่อธนาคาร .................. ชื่อบัญชี ..................<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;เลขที่บัญชี .................. วันที่ ..............<br>[&nbsp;&nbsp;&nbsp;] อื่นๆ ..................................................</div>
+      <div class="sig">${opt.signLabel || 'ผู้รับเงิน'} ........................................<br>(........................................)</div></div></div>`;
+  }
+  const RC_CSS = `@page { size: A4 portrait; margin: 8mm; }
+    .rc { position: relative; height: 138mm; box-sizing: border-box; border: 1px solid #000; padding: 5mm 7mm 4mm; margin-bottom: 6mm; font-family: "TH Sarabun New","Sarabun",sans-serif; font-size: 13pt; line-height: 1.2; overflow: hidden; page-break-inside: avoid; }
+    .rc + .rc { margin-bottom: 0; } .rc .hd { text-align: center; font-weight: bold; } .rc .tt { text-align: center; font-size: 18pt; font-weight: bold; margin: 0; line-height: 1.15; }
+    .rc .ln { display: flex; justify-content: space-between; gap: 10px; } .rc .ln.r { justify-content: flex-end; } .rc u { text-decoration: none; border-bottom: 1px dotted #000; padding: 0 2px; }
+    .rc table.it { width: 100%; border-collapse: collapse; margin-top: 1mm; } .rc table.it th, .rc table.it td { border: 1px solid #000; padding: 0 4px; height: 5.6mm; font-size: 12.5pt; }
+    .rc table.it th { text-align: center; font-weight: bold; } .rc .c { text-align: center; } .rc .n { text-align: right; border-right: 0 !important; } .rc .s { text-align: center; width: 5%; } .rc .u { color: #444; font-size: 11pt; }
+    .rc .wd { text-align: right; } .rc .b { font-weight: bold; } .rc .foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; margin-top: 1.5mm; }
+    .rc .pay { font-size: 11.5pt; line-height: 1.28; } .rc .sig { text-align: center; white-space: nowrap; padding-bottom: 1mm; }
+    .rc .corner { position: absolute; top: 1.5mm; right: 3mm; font-size: 8.5pt; color: #555; } .rc.dense table.it td { height: 4.6mm; font-size: 11pt; }
+    .rc .void { position: absolute; top: 40%; left: 20%; font-size: 64pt; color: rgba(198,40,40,.25); transform: rotate(-18deg); font-weight: bold; }`;
+
+  async function receiptPrint(rc) {
+    let prints = num(rc.prints);
+    try { prints = (await call('receiptPrinted', { id: rc.id })).prints; } catch (e) { /* พิมพ์ต่อได้แม้นับครั้งไม่สำเร็จ */ }
+    const reprint = prints > 1 ? prints - 1 : 0;
+    R$().printDoc({ file: 'ใบเสร็จ_' + rc.book + '-' + rc.no, html: `<style>${RC_CSS}</style>` + receiptHtml(rc, { copy: 'ต้นฉบับ', reprint }) + receiptHtml(rc, { copy: 'สำเนา', reprint }) });
+  }
+
   /* ---------------- ล้างข้อมูล (แอดมินหลัก) ---------------- */
   function wipe() {
     if (S.me.role !== 'owner') { $('content').innerHTML = '<p class="muted">เฉพาะแอดมินหลักเท่านั้น</p>'; return; }
@@ -961,7 +1368,7 @@
         <button class="btn" id="pzTest">🧪 ล้างข้อมูลทดลอง เริ่มใช้จริง</button>
         <button class="btn" id="pzAll">🗑️ ล้างทุกอย่าง (เริ่มจากศูนย์)</button>
         <button class="btn" id="pzClear">↺ ล้างตัวเลือก</button></div>
-        <p class="small muted" style="margin:8px 0 0">ล้างข้อมูลทดลอง = ลบบิลขาย รับเข้า/ตัดสต็อก วันขาย ทุกวัน และตั้งสต็อกสินค้าเป็น 0 (เก็บรายชื่อสินค้าและสมาชิกไว้)</p></div>
+        <p class="small muted" style="margin:8px 0 0">ล้างข้อมูลทดลอง = ลบบิลขาย รับเข้า/ตัดสต็อก วันขาย สมุดเงินสดและใบเสร็จ ทุกวัน และตั้งสต็อกสินค้าเป็น 0 (เก็บรายชื่อสินค้าและสมาชิกไว้)</p></div>
       <div class="card"><h2>1. ช่วงวันที่ (ใช้กับข้อ 2)</h2>
         <div class="row wrap">
           <div><label class="f">ตั้งแต่</label><input type="date" id="wFrom"></div>
@@ -982,7 +1389,8 @@
           <label><input type="radio" name="wProd" value="delete"> ลบสินค้าทั้งหมด <span class="small muted">(ต้องสร้างและพิมพ์ QR ใหม่)</span></label></div>
         ${chk('wMembers', 'สมาชิกทั้งหมด', 'ลบรายชื่อ รูป และเลขที่สมาชิกทั้งหมด')}
         ${chk('wOfficers', 'เจ้าหน้าที่สหกรณ์และตารางเวร', 'ลบรายชื่อเจ้าหน้าที่และเวรรายวัน')}
-        ${chk('wFinance', 'หุ้น เงินออม ปันผล (ทั้งหมด)', '⚠️ เงินจริงของนักเรียน ลบทุกรายการฝาก–ถอน หุ้น และปันผล ใช้เฉพาะล้างข้อมูลทดลอง')}</div>
+        ${chk('wFinance', 'หุ้น เงินออม ปันผล (ทั้งหมด)', '⚠️ เงินจริงของนักเรียน ลบทุกรายการฝาก–ถอน หุ้น และปันผล ใช้เฉพาะล้างข้อมูลทดลอง')}
+        ${chk('wBook', 'สมุดเงินสด: ปีบัญชี ยอดยกมา รับ–จ่ายอื่น และใบเสร็จ', 'เริ่มตั้งยอดยกมาใหม่ · เลขที่ใบเสร็จกลับไปเริ่มที่เล่ม 1')}</div>
       <button class="btn red block" id="wGo" style="font-weight:700;padding:14px">ตรวจดูก่อนล้างข้อมูล</button>`;
     const setRange = (f, t) => { $('wFrom').value = f; $('wTo').value = t; rangeTxt(); };
     const rangeTxt = () => {
@@ -998,11 +1406,11 @@
       else setRange('', '');
     });
     const setAll = (o) => {
-      ['wSales', 'wMoves', 'wDays', 'wMembers', 'wOfficers', 'wFinance'].forEach(id => { $(id).checked = !!o[id]; });
+      ['wSales', 'wMoves', 'wDays', 'wMembers', 'wOfficers', 'wFinance', 'wBook'].forEach(id => { $(id).checked = !!o[id]; });
       document.querySelector(`input[name="wProd"][value="${o.prod || 'keep'}"]`).checked = true;
     };
-    $('pzTest').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, prod: 'reset' }); };
-    $('pzAll').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, wMembers: 1, wOfficers: 1, wFinance: 1, prod: 'delete' }); };
+    $('pzTest').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, wBook: 1, prod: 'reset' }); };
+    $('pzAll').onclick = () => { setRange('', ''); setAll({ wSales: 1, wMoves: 1, wDays: 1, wMembers: 1, wOfficers: 1, wFinance: 1, wBook: 1, prod: 'delete' }); };
     $('pzClear').onclick = () => { setRange(today, today); setAll({}); };
     setRange(today, today);
 
@@ -1012,12 +1420,12 @@
         targets: {
           sales: $('wSales').checked, moves: $('wMoves').checked, days: $('wDays').checked,
           products: document.querySelector('input[name="wProd"]:checked').value,
-          members: $('wMembers').checked, officers: $('wOfficers').checked, finance: $('wFinance').checked,
+          members: $('wMembers').checked, officers: $('wOfficers').checked, finance: $('wFinance').checked, book: $('wBook').checked,
         },
       };
       if (req.from && req.to && req.from > req.to) return toast('วันเริ่มต้องไม่หลังวันสิ้นสุด', 'warning');
       const t = req.targets;
-      if (!t.sales && !t.moves && !t.days && t.products === 'keep' && !t.members && !t.officers && !t.finance) return toast('ยังไม่ได้เลือกข้อมูลที่จะล้าง', 'warning');
+      if (!t.sales && !t.moves && !t.days && t.products === 'keep' && !t.members && !t.officers && !t.finance && !t.book) return toast('ยังไม่ได้เลือกข้อมูลที่จะล้าง', 'warning');
       busy('กำลังตรวจนับข้อมูล…');
       let c;
       try { c = await call('wipePreview', req); Swal.close(); } catch (e) { Swal.close(); return alertErr(e); }
@@ -1030,8 +1438,9 @@
       if (c.productMode === 'delete') lines.push(`ลบสินค้า <b>${c.products}</b> รายการ`);
       if (t.members) lines.push(`สมาชิก <b>${c.members}</b> คน`);
       if (t.officers) lines.push(`เจ้าหน้าที่ <b>${c.officers}</b> คน และตารางเวร`);
+      if (t.book) lines.push(`สมุดเงินสด ปีบัญชี และใบเสร็จ <b>${c.book}</b> รายการ`);
       if (t.finance) lines.push(`หุ้น/เงินออม/ปันผล <b>${c.finance}</b> รายการ (เงินจริงของนักเรียน)`);
-      const total = c.sales + c.moves + c.days + c.products + c.members + c.officers + c.roster + (c.finance || 0);
+      const total = c.sales + c.moves + c.days + c.products + c.members + c.officers + c.roster + (c.finance || 0) + (c.book || 0);
       if (!total) return Swal.fire({ icon: 'info', title: 'ไม่มีข้อมูลที่ตรงกับเงื่อนไข', text: 'ช่วง ' + range, confirmButtonText: 'ตกลง' });
       const ok = await Swal.fire({
         icon: 'warning', title: 'ยืนยันล้างข้อมูล',

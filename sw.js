@@ -1,6 +1,6 @@
 /* Service worker: เก็บหน้าเว็บไว้ในเครื่อง เปิดได้แม้ไม่มีอินเทอร์เน็ต (ข้อมูลยังส่งผ่าน Apps Script ตามปกติ) */
-const CACHE = 'coop-v5';
-const SHELL = ['./', 'index.html', 'admin.html', 'style.css', 'common.js', 'shop.js', 'admin.js', 'reports.js', 'config.js', 'manifest.json', 'icon.svg'];
+const CACHE = 'coop-v6';
+const SHELL = ['./', 'index.html', 'admin.html', 'style.css', 'common.js', 'shop.js', 'admin.js', 'reports.js', 'xlsx.js', 'config.js', 'manifest.json', 'icon.svg'];
 const CDN = ['https://cdn.jsdelivr.net/', 'https://unpkg.com/', 'https://fonts.googleapis.com/', 'https://fonts.gstatic.com/'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

@@ -282,9 +282,15 @@
     cust = m ? { type: 'สมาชิก', memberId: m.id, memberName: m.name } : { type: null, memberId: id, memberName: '' };
     renderCust();
   };
-  $('custBtns').querySelectorAll('button').forEach(b => b.onclick = () => {
+  $('custBtns').querySelectorAll('button').forEach(b => b.onclick = async () => {
     const c = b.dataset.c;
-    cust = cust.type === c ? { type: null, memberId: '', memberName: '' } : { type: c, memberId: c, memberName: c };
+    if (cust.type === c) cust = { type: null, memberId: '', memberName: '' };
+    else if (c === 'ทั่วไป') {   // อื่นๆ: ให้พิมพ์ว่าเป็นใคร (ไม่บังคับ)
+      const r = await Swal.fire({ title: 'ผู้ซื้ออื่นๆ', input: 'text', inputPlaceholder: 'เช่น ผู้ปกครอง, ร้านค้า (เว้นว่างได้)', showCancelButton: true, confirmButtonText: 'ตกลง', cancelButtonText: 'ยกเลิก' });
+      if (!r.isConfirmed) return;
+      const nm = String(r.value || '').trim();
+      cust = { type: c, memberId: c, memberName: nm || 'อื่นๆ' };
+    } else cust = { type: c, memberId: c, memberName: c };
     $('memberCode').value = '';
     renderCust();
   });
@@ -293,9 +299,9 @@
     if (cust.type === 'สมาชิก') {
       const m = members.get(cust.memberId);
       box.innerHTML = (m.photo ? `<img class="avatar" src="${m.photo}">` : '<div class="avatar">👤</div>') + `<div><div class="ok">${esc(m.name)}</div><div class="small muted">${esc(m.class || '')} · เลขที่สมาชิก ${esc(m.id)}</div></div>`;
-    } else if (CUST.includes(cust.type)) box.innerHTML = `<div class="avatar">🧾</div><div class="ok">${esc(cust.type)}</div>`;
+    } else if (CUST.includes(cust.type)) box.innerHTML = `<div class="avatar">🧾</div><div class="ok">${esc(Coop.custLabel(cust.type))}${cust.type === 'ทั่วไป' && cust.memberName !== 'อื่นๆ' ? ': ' + esc(cust.memberName) : ''}</div>`;
     else if (cust.memberId) box.innerHTML = '<div class="bad">ไม่พบเลขที่สมาชิกนี้</div>';
-    else box.innerHTML = '<div class="muted small">กรอกเลขที่สมาชิก หรือเลือกประเภทผู้ซื้อด้านล่าง</div>';
+    else box.innerHTML = '<div class="muted small">นักเรียนกรอกเลขที่สมาชิก หรือเลือกผู้ซื้อแบบอื่นด้านล่าง</div>';
     $('custBtns').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.c === cust.type));
     updateSave();
   }
@@ -314,7 +320,7 @@
       clientTime: Date.now(), custType: cust.type, memberId: cust.memberId, memberName: cust.memberName,
       items: cart.map(c => ({ code: c.code, pack: c.pack, qty: c.qty, price: c.price, name: c.name })),
     };
-    const who = cust.type === 'สมาชิก' ? cust.memberName : cust.type;
+    const who = cust.type === 'สมาชิก' || cust.type === 'ทั่วไป' ? cust.memberName : Coop.custLabel(cust.type);
     if (!training) {
       const d = ymd(now());
       (localSales[d] = localSales[d] || []).push({ id: sale.id, total });
