@@ -4,7 +4,7 @@
   const { C, LS, api, esc, baht, num, ymd, thaiDate, thaiClock, WEEKDAYS, sortMembers, resizeImage, qrSvg, toast, alertErr } = Coop;
   const $ = id => document.getElementById(id);
   const POSITIONS = ['ประธาน', 'รองประธาน', 'เหรัญญิก', 'เลขานุการ', 'กรรมการขายสินค้า', 'ฝ่ายบัญชี', 'กรรมการ'];
-  const WRITEOFF_REASONS = ['หมดอายุ', 'เสียหาย', 'สูญหาย', 'อื่น ๆ'];
+  const WRITEOFF_REASONS = ['หมดอายุ', 'เสียหาย', 'ละลาย/ไฟตก', 'สูญหาย', 'ไม่มีคนซื้อ', 'อื่น ๆ'];
 
   let session = LS.get('session', null);   // { id, exp }
   let S = null;                              // ข้อมูลจาก adminInit
@@ -181,9 +181,23 @@
   ];
   const CAT_ICON = { 'ทั่วไป': '🍬', 'สินค้าทางการเกษตร': '🥚', 'อาหารกลางวัน': '🍲', 'สินค้าสำนักงาน': '✏️' };
   const catLabel = p => `${CAT_ICON[p.category] || '🏷️'} ${esc(p.category || 'ทั่วไป')}${p.category === 'สินค้าทางการเกษตร' && p.agri ? ' · ' + esc(p.agri) : ''}`;
-  let prodFilter = '', prodCat = '';
+  let prodFilter = '', prodCat = '', showGone = false;
+  const ST_TAG = { 'ใช่': '<span class="tag green">✅ เปิดขาย</span>', 'พักขาย': '<span class="tag yellow">⏸️ พักขาย</span>', 'เลิกขาย': '<span class="tag red">⛔ เลิกขาย</span>' };
+  const sellable = p => p.active === 'ใช่' || p.active === 'พักขาย';
   async function products() {
-    const list = S.products.filter(p => (!prodCat || p.category === prodCat) && (!prodFilter || (p.name + ' ' + p.code + ' ' + p.barcode).toLowerCase().includes(prodFilter.toLowerCase())));
+    const goneCount = S.products.filter(p => p.active === 'เลิกขาย').length;
+    const list = S.products.filter(p => (showGone ? p.active === 'เลิกขาย' : p.active !== 'เลิกขาย') && (!prodCat || p.category === prodCat) && (!prodFilter || (p.name + ' ' + p.code + ' ' + p.barcode).toLowerCase().includes(prodFilter.toLowerCase())));
+    const owner = S.me.role === 'owner';
+    const actBtns = p => {
+      if (!can()) return '';
+      const c = esc(p.code), b = [];
+      if (p.active === 'ใช่') b.push(`<button class="btn sm yellow" data-st="${c}" data-to="พักขาย" title="ของขาด หามาเติมไม่ได้ชั่วคราว">⏸️ พักขาย</button>`);
+      if (p.active === 'พักขาย') b.push(`<button class="btn sm green" data-st="${c}" data-to="ใช่">▶️ เริ่มขาย</button>`);
+      if (p.active !== 'เลิกขาย') b.push(`<button class="btn sm red" data-gone="${c}" title="ไม่นำมาขายอีก ประวัติยังอยู่">⛔ เลิกขาย</button>`);
+      if (p.active === 'เลิกขาย' && owner) b.push(`<button class="btn sm" data-st="${c}" data-to="พักขาย">↩️ นำกลับมา</button>`);
+      if (!p.used) b.push(`<button class="btn sm" data-del="${c}" title="ยังไม่เคยรับเข้า/ขาย ลบได้">🗑️ ลบ</button>`);
+      return b.join(' ');
+    };
     const cats = [...new Set(S.categories.concat(S.products.map(p => p.category)).filter(Boolean))];
     $('content').innerHTML = `<h2 class="page">สินค้า</h2>
       <div class="toolbar">
@@ -193,15 +207,17 @@
         <button class="btn yellow" id="pShelf">🪧 พิมพ์ป้ายราคาชั้นวาง</button>
         <button class="btn purple" id="pCat">📖 พิมพ์แคตตาล็อกสแกน</button>
       </div>
-      <div class="chips" style="margin:-4px 0 10px"><button class="chip ${prodCat ? '' : 'on'}" data-pc="">ทั้งหมด (${S.products.length})</button>${cats.map(c => `<button class="chip ${prodCat === c ? 'on' : ''}" data-pc="${esc(c)}">${CAT_ICON[c] || '🏷️'} ${esc(c)} (${S.products.filter(p => p.category === c).length})</button>`).join('')}</div>
+      <div class="chips" style="margin:-4px 0 10px"><button class="chip ${prodCat ? '' : 'on'}" data-pc="">ทั้งหมด (${S.products.filter(p => p.active !== 'เลิกขาย').length})</button>${cats.map(c => `<button class="chip ${prodCat === c ? 'on' : ''}" data-pc="${esc(c)}">${CAT_ICON[c] || '🏷️'} ${esc(c)} (${S.products.filter(p => p.category === c && p.active !== 'เลิกขาย').length})</button>`).join('')}
+        <button class="chip ${showGone ? 'on' : ''}" id="pGone" style="margin-left:auto">⛔ ที่เลิกขาย (${goneCount})</button></div>
+      ${showGone ? '<p class="small muted">สินค้าที่เลิกขาย: ไม่แสดงที่หน้าร้าน ประวัติการขายและเอกสารย้อนหลังยังอยู่ครบ</p>' : ''}
       <div class="tablebox"><table class="t"><tr><th></th><th>รหัส</th><th>ชื่อสินค้า</th><th>หมวด</th><th class="n">ราคาขาย</th><th class="n">ต้นทุนเฉลี่ย</th><th class="n">คงเหลือ</th><th>สถานะ</th><th></th></tr>
       ${list.map(p => `<tr><td>${photoEl(p.photo)}</td><td>${esc(p.code)}${p.barcode ? `<div class="small muted">${esc(p.barcode)}</div>` : ''}</td>
         <td><b>${esc(p.name)}</b>${p.packSize > 1 ? `<div class="small muted">${esc(p.packName)} ละ ${p.packSize} ${esc(p.unit)} · ${baht(p.packPrice)}</div>` : ''}</td>
         <td class="nowrap">${catLabel(p)}${p.group ? `<div class="small muted">${esc(p.group)}</div>` : ''}</td>
         <td class="n">${baht(p.price)}</td><td class="n">${num(p.avgCost).toFixed(2)}</td>
         <td class="n ${num(p.stock) <= num(p.reorder) ? 'bad' : ''}">${num(p.stock)} ${esc(p.unit)}</td>
-        <td>${p.active === 'ใช่' ? '<span class="tag green">เปิดขาย</span>' : '<span class="tag">พักขาย</span>'}</td>
-        <td style="white-space:nowrap"><button class="btn sm" data-e="${esc(p.code)}" ${ro()}>แก้ไข</button> <button class="btn sm" data-c="${esc(p.code)}">บัตรคุม</button> <button class="btn sm" data-a="${esc(p.code)}" ${ro()}>${p.active === 'ใช่' ? 'พักขาย' : 'เปิดขาย'}</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">ยังไม่มีสินค้า</td></tr>'}
+        <td class="nowrap">${ST_TAG[p.active] || ST_TAG['พักขาย']}</td>
+        <td style="white-space:nowrap"><button class="btn sm" data-e="${esc(p.code)}" ${ro()}>แก้ไข</button> <button class="btn sm" data-c="${esc(p.code)}">บัตรคุม</button> ${actBtns(p)}</td></tr>`).join('') || `<tr><td colspan="9" class="muted">${showGone ? 'ไม่มีสินค้าที่เลิกขาย' : 'ยังไม่มีสินค้า'}</td></tr>`}
       </table></div>`;
     $('pq').oninput = e => { prodFilter = e.target.value; const pos = e.target.selectionStart; products(); $('pq').focus(); $('pq').setSelectionRange(pos, pos); };
     $('content').querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { prodCat = b.dataset.pc; products(); });
@@ -211,9 +227,21 @@
     $('pCat').onclick = printCatalog;
     $('content').querySelectorAll('[data-e]').forEach(b => b.onclick = () => productForm(S.products.find(p => p.code === b.dataset.e)));
     $('content').querySelectorAll('[data-c]').forEach(b => b.onclick = () => productCard(b.dataset.c));
-    $('content').querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
-      const p = S.products.find(x => x.code === b.dataset.a);
-      await save('setProductActive', { code: p.code, active: p.active !== 'ใช่' }, 'บันทึกแล้ว');
+    $('pGone').onclick = () => { showGone = !showGone; products(); };
+    $('content').querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
+      const p = S.products.find(x => x.code === b.dataset.st), to = b.dataset.to;
+      const msg = { 'ใช่': 'เริ่มขาย: กลับมาแสดงที่หน้าร้าน', 'พักขาย': 'พักขาย: ซ่อนจากหน้าร้านชั่วคราว (ของขาด) กด "เริ่มขาย" ได้เมื่อมีของ' }[to];
+      const c = await Swal.fire({ icon: 'question', title: p.name, text: msg, showCancelButton: true, confirmButtonText: 'ยืนยัน', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#6a1b9a' });
+      if (!c.isConfirmed) return;
+      await save('setProductActive', { code: p.code, status: to }, 'บันทึกแล้ว');
+      await reload(); products();
+    });
+    $('content').querySelectorAll('[data-gone]').forEach(b => b.onclick = () => discontinue(S.products.find(x => x.code === b.dataset.gone)));
+    $('content').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+      const p = S.products.find(x => x.code === b.dataset.del);
+      const c = await Swal.fire({ icon: 'warning', title: 'ลบ ' + p.name + '?', text: 'สินค้านี้ยังไม่เคยรับเข้าหรือขาย ลบแล้วหายจากระบบ (ใช้กรณีสร้างผิดหรือสร้างซ้ำ)', showCancelButton: true, confirmButtonText: 'ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828' });
+      if (!c.isConfirmed) return;
+      await save('deleteProduct', { code: p.code }, 'ลบแล้ว');
       await reload(); products();
     });
   }
@@ -317,7 +345,7 @@
   }
 
   async function pickProducts(title, withQty) {
-    const list = S.products.filter(p => p.active === 'ใช่');
+    const list = S.products.filter(sellable);
     const { isConfirmed, value } = await Swal.fire({
       title, width: 640,
       html: `<div class="toolbar"><button type="button" class="btn sm" id="selAll">เลือกทั้งหมด</button><button type="button" class="btn sm" id="selNone">ไม่เลือก</button></div>
@@ -341,6 +369,38 @@
       },
     });
     return isConfirmed ? value : null;
+  }
+
+  async function discontinue(p) {
+    const stock = num(p.stock), val = Math.round(stock * num(p.avgCost) * 100) / 100;
+    const intro = `<p style="text-align:left">เลิกขายแล้ว สินค้าจะ<b>ไม่แสดงที่หน้าร้าน</b> และไม่ให้เลือกตอนรับสินค้าเข้า · <b>ประวัติการขาย บัญชีคุม สมุดเงินสด และเอกสารย้อนหลังยังอยู่ครบ</b></p>`;
+    if (Math.abs(stock) < 0.0001) {
+      const c = await Swal.fire({ icon: 'warning', title: 'เลิกขาย ' + p.name + '?', html: intro, showCancelButton: true, confirmButtonText: 'เลิกขาย', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828' });
+      if (!c.isConfirmed) return;
+    } else if (stock < 0) {
+      return Swal.fire({ icon: 'info', title: 'คงเหลือติดลบ ' + stock, text: 'ยอดคงเหลือในระบบติดลบ ให้ตรวจนับและรับสินค้าเข้า (ยกมา) ปรับยอดให้เป็น 0 ก่อนเลิกขาย', confirmButtonColor: '#6a1b9a' });
+    } else {
+      const { isConfirmed, value } = await Swal.fire({
+        icon: 'warning', title: 'เลิกขาย ' + p.name, width: 600,
+        html: `${intro}<div class="card" style="text-align:left;margin:0">ยังเหลือ <b>${stock} ${esc(p.unit)}</b> (ต้นทุน ${baht(val)}) จัดการของที่เหลืออย่างไร?
+          <label style="display:flex;gap:8px;margin:10px 0 4px"><input type="radio" name="dk" value="ตัดสต็อก" checked> 🗑️ ทิ้ง/เสียหาย → บันทึกเป็นขาดทุน ${baht(val)}</label>
+          <label style="display:flex;gap:8px;margin:4px 0"><input type="radio" name="dk" value="คืนผู้ขาย"> 🔁 คืนให้ร้านที่ซื้อมา ได้เงินคืน</label>
+          <div id="dkRef" style="display:none;margin-left:26px"><label class="f">เงินที่ได้คืน (บาท)</label><input type="number" id="dkAmt" min="0" step="any" value="${val}"></div>
+          <label class="f">หมายเหตุ</label><input type="text" id="dkNote" placeholder="เช่น ไม่ค่อยมีคนซื้อ / ใกล้หมดอายุ"></div>
+          <p class="small muted" style="text-align:left">ถ้าอยากขายลดราคาให้หมดก่อน กด "ยกเลิก" แล้วแก้ราคาที่ปุ่ม "แก้ไข" · ขายหมดแล้วค่อยกดเลิกขาย</p>`,
+        showCancelButton: true, confirmButtonText: 'บันทึกและเลิกขาย', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828',
+        didOpen: () => document.querySelectorAll('[name=dk]').forEach(r => r.onchange = () => { $('dkRef').style.display = document.querySelector('[name=dk]:checked').value === 'คืนผู้ขาย' ? '' : 'none'; }),
+        preConfirm: () => {
+          const kind = document.querySelector('[name=dk]:checked').value, refund = num($('dkAmt').value);
+          if (kind === 'คืนผู้ขาย' && !($('dkAmt').value !== '' && refund >= 0)) return Swal.showValidationMessage('ระบุเงินที่ได้คืน');
+          return { kind, refund, note: $('dkNote').value.trim() };
+        },
+      });
+      if (!isConfirmed) return;
+      await save('writeOff', { lines: [{ code: p.code, qty: stock, kind: value.kind, refund: value.refund, reason: (value.kind === 'คืนผู้ขาย' ? 'คืนผู้ขายตอนเลิกขาย' : 'ตัดของที่เหลือตอนเลิกขาย') + (value.note ? ': ' + value.note : '') }] });
+    }
+    await save('setProductActive', { code: p.code, status: 'เลิกขาย' }, 'เลิกขาย ' + p.name + ' แล้ว');
+    await reload(); products();
   }
 
   async function printQR() {
@@ -373,8 +433,8 @@
   }
 
   async function printCatalog() {
-    const active = S.products.filter(p => p.active === 'ใช่');
-    if (!active.length) return toast('ยังไม่มีสินค้าที่เปิดขาย', 'warning');
+    const active = S.products.filter(sellable);
+    if (!active.length) return toast('ยังไม่มีสินค้าที่ขายอยู่', 'warning');
     const cats = [...new Set(active.map(p => p.category || 'ทั่วไป'))];
     const order = c => { const i = CAT_MAIN.findIndex(x => x[0] === c); return i < 0 ? 99 : i; };
     cats.sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'th'));
@@ -425,7 +485,7 @@
   /* ---------------- รับสินค้าเข้า ---------------- */
   let recv = [];
   function productPicker(id) {
-    return `<input list="${id}List" id="${id}" placeholder="พิมพ์ชื่อหรือรหัสสินค้า แล้วเลือก"><datalist id="${id}List">${S.products.map(p => `<option value="${esc(p.code)} · ${esc(p.name)}">`).join('')}</datalist>`;
+    return `<input list="${id}List" id="${id}" placeholder="พิมพ์ชื่อหรือรหัสสินค้า แล้วเลือก"><datalist id="${id}List">${S.products.filter(sellable).map(p => `<option value="${esc(p.code)} · ${esc(p.name)}">`).join('')}</datalist>`;
   }
   const codeFromPicker = v => String(v || '').split(' · ')[0].trim().toUpperCase();
 
@@ -487,48 +547,64 @@
     });
     if (!isConfirmed) return;
     const r = await save('receiveStock', { type: opening ? 'ยกมา' : 'รับเข้า', note: $('rNote').value, lines: recv.map(l => ({ code: l.code, qty: num(l.qty), unitCost: num(l.unitCost), price: num(l.price) })) });
+    const paused = recv.map(l => S.products.find(x => x.code === l.code)).filter(p => p && p.active === 'พักขาย');
     recv = [];
     await reload();
-    Swal.fire({ icon: 'success', title: 'บันทึกรับเข้า ' + r.count + ' รายการ', text: 'รวม ' + baht(r.total), confirmButtonColor: '#6a1b9a' });
+    await Swal.fire({ icon: 'success', title: 'บันทึกรับเข้า ' + r.count + ' รายการ', text: 'รวม ' + baht(r.total), confirmButtonColor: '#6a1b9a' });
+    if (paused.length) {
+      const c = await Swal.fire({ icon: 'question', title: 'เริ่มขายเลยไหม?', html: `สินค้านี้ <b>พักขาย</b> อยู่: ${paused.map(p => esc(p.name)).join(', ')}<br>มีของเข้าแล้ว ให้กลับมาแสดงที่หน้าร้านเลยไหม`, showCancelButton: true, confirmButtonText: '▶️ เริ่มขาย', cancelButtonText: 'ยังไม่ขาย', confirmButtonColor: '#2e7d32' });
+      if (c.isConfirmed) { for (const p of paused) await save('setProductActive', { code: p.code, status: 'ใช่' }); await reload(); toast('เริ่มขายแล้ว', 'success'); }
+    }
     receive();
   }
 
   /* ---------------- ตัดสต็อก ---------------- */
   let wo = [];
+  const WO_KIND = { 'ตัดสต็อก': '🗑️ ทิ้ง/เสียหาย (ขาดทุน)', 'คืนผู้ขาย': '🔁 คืนร้าน ได้เงินคืน', 'เปลี่ยนสินค้า': '🔄 ร้านเปลี่ยนของใหม่ให้' };
+  const woLoss = l => { const p = S.products.find(x => x.code === l.code), v = num(l.qty) * num(p.avgCost); return l.kind === 'เปลี่ยนสินค้า' ? 0 : l.kind === 'คืนผู้ขาย' ? v - num(l.refund) : v; };
   function writeoff() {
     if (!can()) { $('content').innerHTML = '<p class="muted">บัญชีนี้ดูข้อมูลได้อย่างเดียว</p>'; return; }
-    const total = wo.reduce((a, l) => a + num(l.qty) * num(S.products.find(x => x.code === l.code).avgCost), 0);
-    $('content').innerHTML = `<h2 class="page">ตัดสต็อก (สินค้าหมดอายุ / เสียหาย / สูญหาย)</h2>
+    const total = wo.reduce((a, l) => a + woLoss(l), 0);
+    $('content').innerHTML = `<h2 class="page">ตัดสต็อก (สินค้าหมดอายุ / เสียหาย / สูญหาย / คืนร้าน)</h2>
       <div class="card"><div class="row wrap"><div class="grow" style="min-width:240px">${productPicker('wp')}</div><button class="btn purple" id="wAdd">+ เพิ่มรายการ</button></div>
-        <p class="small muted">มูลค่าที่ตัดคิดจากต้นทุนเฉลี่ย และบันทึกเป็นขาดทุน ไม่ลงสมุดเงินสด</p></div>
-      <div class="tablebox"><table class="t"><tr><th>สินค้า</th><th class="n">จำนวน *</th><th>เหตุผล *</th><th>รายละเอียด</th><th class="n">มูลค่า</th><th></th></tr>
+        <p class="small muted">🗑️ ทิ้ง = ขาดทุนเต็มต้นทุนเฉลี่ย · 🔁 คืนร้านได้เงินคืน = ของออก เงินเข้า (ลดยอดซื้อในสมุดเงินสด) ส่วนที่ได้คืนไม่ครบนับเป็นขาดทุน · 🔄 ร้านเปลี่ยนของใหม่ให้ = จำนวนในสต็อกเท่าเดิม บันทึกไว้เป็นหลักฐาน</p></div>
+      <div class="tablebox"><table class="t"><tr><th>สินค้า</th><th class="n">จำนวน *</th><th>จัดการแบบ</th><th>เหตุผล *</th><th>รายละเอียด</th><th class="n">ได้เงินคืน</th><th class="n">ขาดทุน</th><th></th></tr>
       ${wo.map((l, i) => { const p = S.products.find(x => x.code === l.code); return `<tr><td><b>${esc(p.name)}</b><div class="small muted">คงเหลือ ${num(p.stock)} ${esc(p.unit)}</div></td>
         <td class="n"><input type="number" min="0" step="any" data-i="${i}" data-k="qty" value="${l.qty}" style="width:80px"></td>
+        <td><select data-i="${i}" data-k="kind">${Object.keys(WO_KIND).map(k => `<option value="${k}" ${k === l.kind ? 'selected' : ''}>${WO_KIND[k]}</option>`).join('')}</select></td>
         <td><select data-i="${i}" data-k="reason">${WRITEOFF_REASONS.map(r => `<option ${r === l.reason ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
         <td><input type="text" data-i="${i}" data-k="detail" value="${esc(l.detail)}" placeholder="${l.reason === 'อื่น ๆ' ? 'ต้องระบุ' : 'ไม่บังคับ'}"></td>
-        <td class="n">${baht(num(l.qty) * num(p.avgCost))}</td><td><button class="btn sm red" data-x="${i}">ลบ</button></td></tr>`; }).join('') || '<tr><td colspan="6" class="muted">ยังไม่มีรายการ</td></tr>'}
-      <tr><td colspan="4" class="n"><b>มูลค่าขาดทุนรวม</b></td><td class="n"><b>${baht(total)}</b></td><td></td></tr></table></div>
-      <button class="btn green block" id="wSave" style="margin-top:12px" ${wo.length ? '' : 'disabled'}>บันทึกตัดสต็อก</button>`;
+        <td class="n">${l.kind === 'คืนผู้ขาย' ? `<input type="number" min="0" step="any" data-i="${i}" data-k="refund" value="${l.refund}" style="width:90px">` : '-'}</td>
+        <td class="n">${baht(woLoss(l))}</td><td><button class="btn sm red" data-x="${i}">ลบ</button></td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">ยังไม่มีรายการ</td></tr>'}
+      <tr><td colspan="6" class="n"><b>มูลค่าขาดทุนรวม</b></td><td class="n"><b>${baht(total)}</b></td><td></td></tr></table></div>
+      <button class="btn green block" id="wSave" style="margin-top:12px" ${wo.length ? '' : 'disabled'}>บันทึก</button>`;
     $('wAdd').onclick = () => {
       const code = codeFromPicker($('wp').value);
       if (!S.products.some(x => x.code === code)) return toast('เลือกสินค้าจากรายการ', 'warning');
-      wo.push({ code, qty: '', reason: 'หมดอายุ', detail: '' });
+      wo.push({ code, qty: '', kind: 'ตัดสต็อก', reason: 'หมดอายุ', detail: '', refund: '' });
       writeoff();
     };
-    $('content').querySelectorAll('[data-i]').forEach(inp => inp.onchange = () => { wo[inp.dataset.i][inp.dataset.k] = inp.value; writeoff(); });
+    $('content').querySelectorAll('[data-i]').forEach(inp => inp.onchange = () => {
+      const l = wo[inp.dataset.i]; l[inp.dataset.k] = inp.value;
+      if (inp.dataset.k === 'kind' && l.kind === 'คืนผู้ขาย' && l.refund === '') { const p = S.products.find(x => x.code === l.code); l.refund = Math.round(num(l.qty) * num(p.avgCost) * 100) / 100 || ''; }
+      writeoff();
+    });
     $('content').querySelectorAll('[data-x]').forEach(b => b.onclick = () => { wo.splice(b.dataset.x, 1); writeoff(); });
     $('wSave').onclick = async () => {
       if (wo.some(l => !(num(l.qty) > 0))) return toast('กรอกจำนวนทุกรายการ', 'warning');
-      if (wo.some(l => l.reason === 'อื่น ๆ' && !l.detail.trim())) return toast('เหตุผล "อื่น ๆ" ต้องระบุรายละเอียด', 'warning');
-      const over = wo.find(l => num(l.qty) > num(S.products.find(x => x.code === l.code).stock));
-      const c = await Swal.fire({ icon: 'warning', title: 'ยืนยันตัดสต็อก?', text: (over ? 'มีรายการที่ตัดมากกว่าคงเหลือในระบบ · ' : '') + 'มูลค่าขาดทุน ' + baht(total), showCancelButton: true, confirmButtonText: 'ยืนยัน', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828' });
+      if (wo.some(l => l.reason === 'อื่น ๆ' && !String(l.detail).trim())) return toast('เหตุผล "อื่น ๆ" ต้องระบุรายละเอียด', 'warning');
+      if (wo.some(l => l.kind === 'คืนผู้ขาย' && (l.refund === '' || num(l.refund) < 0))) return toast('ระบุเงินที่ได้คืน', 'warning');
+      const over = wo.find(l => l.kind !== 'เปลี่ยนสินค้า' && num(l.qty) > num(S.products.find(x => x.code === l.code).stock));
+      const refund = wo.reduce((a, l) => a + (l.kind === 'คืนผู้ขาย' ? num(l.refund) : 0), 0);
+      const c = await Swal.fire({ icon: 'warning', title: 'ยืนยันบันทึก?', text: (over ? 'มีรายการที่ตัดมากกว่าคงเหลือในระบบ · ' : '') + 'ขาดทุน ' + baht(total) + (refund ? ' · ได้เงินคืน ' + baht(refund) : ''), showCancelButton: true, confirmButtonText: 'ยืนยัน', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828' });
       if (!c.isConfirmed) return;
-      const r = await save('writeOff', { lines: wo.map(l => ({ code: l.code, qty: num(l.qty), reason: l.reason + (l.detail.trim() ? ': ' + l.detail.trim() : '') })) });
+      const r = await save('writeOff', { lines: wo.map(l => ({ code: l.code, qty: num(l.qty), kind: l.kind, refund: num(l.refund), reason: l.reason + (String(l.detail).trim() ? ': ' + String(l.detail).trim() : '') })) });
       wo = []; await reload();
-      Swal.fire({ icon: 'success', title: 'ตัดสต็อก ' + r.count + ' รายการ', text: 'ขาดทุน ' + baht(r.lossValue), confirmButtonColor: '#6a1b9a' });
+      Swal.fire({ icon: 'success', title: 'บันทึก ' + r.count + ' รายการ', text: 'ขาดทุน ' + baht(r.lossValue) + (refund ? ' · ได้เงินคืน ' + baht(refund) + ' (ลงสมุดเงินสดแล้ว)' : ''), confirmButtonColor: '#6a1b9a' });
       writeoff();
     };
   }
+
 
   /* ---------------- สมาชิก ---------------- */
   let memFilter = '', memStatus = 'ปกติ';
@@ -662,7 +738,15 @@
         officers.push({ memberId: id, position: $('oPos').value });
         draw();
       };
-      $('content').querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const id = officers[b.dataset.x].memberId; officers.splice(b.dataset.x, 1); Object.keys(roster).forEach(k => { roster[k] = roster[k].filter(x => x !== id); }); draw(); });
+      $('content').querySelectorAll('[data-x]').forEach(b => b.onclick = async () => {
+        const o = officers[b.dataset.x], id = o.memberId;
+        const c = await Swal.fire({ icon: 'warning', title: 'ลบ ' + mName(id) + '?', html: `ออกจากตำแหน่ง <b>${esc(o.position)}</b> และตารางเวรทุกวัน<br><span class="small muted">ประวัติวันขาย ใบส่งเงิน และเอกสารที่เคยลงชื่อไว้ <b>ยังอยู่ครบ</b> · ข้อมูลสมาชิก หุ้น เงินออม ไม่ถูกลบ</span>`, showCancelButton: true, confirmButtonText: 'ลบออก', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828' });
+        if (!c.isConfirmed) return;
+        officers.splice(b.dataset.x, 1); Object.keys(roster).forEach(k => { roster[k] = roster[k].filter(x => x !== id); });
+        await save('saveOfficers', { list: officers });
+        await save('saveRoster', { days: roster }, 'ลบ ' + mName(id) + ' แล้ว');
+        await reload(); staff();
+      });
       $('content').querySelectorAll('[data-wd]').forEach(b => b.onclick = () => {
         const wd = b.dataset.wd, id = b.dataset.id, l = roster[wd] || (roster[wd] = []);
         roster[wd] = l.includes(id) ? l.filter(x => x !== id) : l.concat(id);

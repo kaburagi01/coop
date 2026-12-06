@@ -219,6 +219,7 @@
     }
     const hit = byKey.get(String(text).trim().toUpperCase());
     if (!hit) { beep(false); return Swal.fire({ toast: true, position: 'top', timer: 3000, showConfirmButton: false, icon: 'error', title: 'ไม่พบสินค้ารหัส ' + text }); }
+    if (hit.p.paused) { beep(false); return Swal.fire({ toast: true, position: 'top', timer: 3500, showConfirmButton: false, icon: 'warning', title: hit.p.name + ' พักขายชั่วคราว (ของหมด)' }); }
     beep(true);
     addItem(hit.p, hit.pack);
   }
@@ -253,7 +254,7 @@
 
   $('btnSearch').onclick = () => {
     const items = [];
-    data.products.forEach(p => {
+    data.products.filter(p => !p.paused).forEach(p => {
       items.push({ p, pack: false });
       if (p.packSize > 1) items.push({ p, pack: true });
     });
