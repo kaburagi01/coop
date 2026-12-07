@@ -315,6 +315,7 @@
         <button class="btn blue" id="pQR">🏷️ พิมพ์สติกเกอร์ QR</button>
         <button class="btn yellow" id="pShelf">🪧 พิมพ์ป้ายราคาชั้นวาง</button>
         <button class="btn purple" id="pCat">📖 พิมพ์แคตตาล็อกสแกน</button>
+        <button class="btn" id="pList">🖨️ พิมพ์รายการสินค้า</button>
       </div>
       <div class="chips" style="margin:-4px 0 10px"><button class="chip ${prodCat ? '' : 'on'}" data-pc="">ทั้งหมด (${S.products.filter(p => p.active !== 'เลิกขาย').length})</button>${cats.map(c => `<button class="chip ${prodCat === c ? 'on' : ''}" data-pc="${esc(c)}">${CAT_ICON[c] || '🏷️'} ${esc(c)} (${S.products.filter(p => p.category === c && p.active !== 'เลิกขาย').length})</button>`).join('')}
         <button class="chip ${showGone ? 'on' : ''}" id="pGone" style="margin-left:auto">⛔ ที่เลิกขาย (${goneCount})</button></div>
@@ -332,6 +333,7 @@
     $('content').querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { prodCat = b.dataset.pc; products(); });
     $('pAdd').onclick = () => productForm(null);
     $('pQR').onclick = printQR;
+    $('pList').onclick = () => printProdList(list, showGone ? 'สินค้าที่เลิกขาย' : prodCat ? 'หมวด' + prodCat : 'ทุกหมวด', prodFilter);
     $('pShelf').onclick = printShelf;
     $('pCat').onclick = printCatalog;
     $('content').querySelectorAll('[data-e]').forEach(b => b.onclick = () => productForm(S.products.find(p => p.code === b.dataset.e)));
@@ -608,6 +610,57 @@
   }
 
   // ป้ายติดโต๊ะขาย: QR ของ "ลิงก์หน้าร้าน" (ไม่ใช่ QR ลงทะเบียน) พิมพ์ทิ้งไว้ถาวรได้
+  // พิมพ์รายการสินค้า (ตามที่กรองบนจอ) · แบบครู มีต้นทุน / แบบหน้าร้าน ไม่มีต้นทุน · ช่องนับได้จริงสำหรับตรวจนับ
+  async function printProdList(list, scope, q) {
+    if (!list.length) return toast('ไม่มีสินค้าให้พิมพ์', 'warning');
+    const r = await Swal.fire({ title: '🖨️ พิมพ์รายการสินค้า', focusConfirm: false, confirmButtonText: 'พิมพ์', showCancelButton: true, cancelButtonText: 'ยกเลิก',
+      html: `<div style="text-align:left"><p class="small muted">พิมพ์ ${list.length} รายการ (${esc(scope)}${q ? ' · ค้นหา "' + esc(q) + '"' : ''}) ตามที่แสดงบนจอ</p>
+        <label class="f">แบบเอกสาร</label>
+        <label style="display:block;margin:4px 0"><input type="radio" name="plM" value="t" checked> 👩‍🏫 แบบครู — มีต้นทุนเฉลี่ยและมูลค่าทุน</label>
+        <label style="display:block;margin:4px 0"><input type="radio" name="plM" value="s"> 🛒 แบบหน้าร้าน — มีแค่ราคาขายและคงเหลือ (ให้นักเรียนดูได้)</label>
+        <label style="display:block;margin-top:10px"><input type="checkbox" id="plPh" checked> ใส่รูปสินค้า</label></div>`,
+      preConfirm: () => ({ teacher: document.querySelector('[name=plM]:checked').value === 't', photo: $('plPh').checked }) });
+    if (!r.isConfirmed) return;
+    const { teacher, photo } = r.value, st = S.settings;
+    const m2 = v => num(v).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const groups = {};
+    list.slice().sort((a, b) => String(a.code).localeCompare(String(b.code), 'th', { numeric: true })).forEach(p => { (groups[p.category || 'ไม่ระบุหมวด'] = groups[p.category || 'ไม่ระบุหมวด'] || []).push(p); });
+    const cols = 6 + (photo ? 1 : 0) + (teacher ? 2 : 0);
+    let n = 0, grand = 0, grandQty = 0;
+    const rows = Object.keys(groups).map(cat => {
+      let sub = 0;
+      const body = groups[cat].map(p => {
+        const val = num(p.stock) * num(p.avgCost); sub += val; grandQty += num(p.stock);
+        return `<tr><td class="c">${++n}</td>${photo ? `<td class="c">${p.photo ? `<img src="${p.photo}">` : ''}</td>` : ''}<td class="c">${esc(p.code)}</td>
+          <td><b>${esc(p.name)}</b>${p.packSize > 1 ? `<div class="sm">${esc(p.packName)} ละ ${p.packSize} ${esc(p.unit)} · ${m2(p.packPrice)} บาท</div>` : ''}${p.group ? `<div class="sm">${esc(p.group)}</div>` : ''}</td>
+          <td class="r">${m2(p.price)}</td>${teacher ? `<td class="r">${m2(p.avgCost)}</td>` : ''}
+          <td class="r b">${num(p.stock).toLocaleString('th-TH')} ${esc(p.unit)}</td>${teacher ? `<td class="r">${m2(val)}</td>` : ''}
+          <td class="c">${p.active === 'ใช่' ? 'เปิดขาย' : esc(p.active)}</td><td></td><td></td></tr>`;
+      }).join('');
+      grand += sub;
+      return `<tr class="cat"><td colspan="${cols + 2}">${CAT_ICON[cat] || '🏷️'} ${esc(cat)} (${groups[cat].length} รายการ)</td></tr>${body}
+        ${teacher ? `<tr class="sub"><td colspan="${cols - 2}" class="r">รวมมูลค่าทุนหมวด${esc(cat)}</td><td class="r b">${m2(sub)}</td><td colspan="3"></td></tr>` : ''}`;
+    }).join('');
+    const now = new Date().toLocaleString('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
+    openPrint('รายการสินค้า', `<div class="hd"><div class="t1">รายการสินค้าคงเหลือ${teacher ? '' : ' (แบบหน้าร้าน)'}</div>
+        <div>${esc(st.coopName || 'สหกรณ์')} ${esc(st.schoolName || '')} · ${esc(scope)}${q ? ' · ค้นหา "' + esc(q) + '"' : ''}</div>
+        <div class="sm">ข้อมูล ณ ${esc(now)} น. · ยอดคงเหลือเปลี่ยนทุกครั้งที่ขาย/รับเข้า</div></div>
+      <table><thead><tr><th>ที่</th>${photo ? '<th>รูป</th>' : ''}<th>รหัส</th><th>ชื่อสินค้า</th><th>ราคาขาย<br>(บาท)</th>${teacher ? '<th>ทุนเฉลี่ย<br>(บาท)</th>' : ''}<th>คงเหลือ<br>ในระบบ</th>${teacher ? '<th>มูลค่าทุน<br>(บาท)</th>' : ''}<th>สถานะ</th><th class="w">นับได้จริง</th><th class="w">หมายเหตุ</th></tr></thead>
+      <tbody>${rows}${teacher ? `<tr class="tot"><td colspan="${cols - 2}" class="r">รวมมูลค่าทุนสินค้าคงเหลือทั้งสิ้น (${n} รายการ)</td><td class="r">${m2(grand)}</td><td colspan="3"></td></tr>` : ''}</tbody></table>
+      <div class="sg"><div>ลงชื่อ ................................................ ผู้ตรวจนับ<br>(................................................)</div>
+        <div>ลงชื่อ ................................................ ครูผู้ดูแลสหกรณ์<br>(${esc(st.teacherName || '................................................')})</div>
+        <div>วันที่ตรวจนับ ......../......../........</div></div>`,
+      `@page { size: A4 landscape; margin: 9mm; } body { font-size: 14px; }
+      .hd { text-align: center; margin-bottom: 8px; } .t1 { font-size: 22px; font-weight: 700; } .sm { font-size: 12px; color: #444; }
+      table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid #555; padding: 4px 6px; vertical-align: middle; }
+      thead { display: table-header-group; } th { background: #eee; font-size: 13px; } tr { page-break-inside: avoid; }
+      td img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; display: block; margin: auto; }
+      .c { text-align: center; } .r { text-align: right; white-space: nowrap; } .b { font-weight: 700; } th.w { width: 82px; }
+      tr.cat td { background: #f3e5f5; font-weight: 700; font-size: 15px; } tr.sub td { background: #fafafa; } tr.tot td { font-weight: 700; font-size: 15px; background: #eee; }
+      .sg { display: flex; justify-content: space-between; margin-top: 26px; text-align: center; page-break-inside: avoid; line-height: 2; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }`);
+  }
+
   function printShopSign() {
     const url = new URL('index.html', location.href).href.replace(/index\.html$/, '');
     const st = S.settings;
