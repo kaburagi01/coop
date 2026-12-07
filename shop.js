@@ -11,6 +11,8 @@
   let day = LS.get('day', null);               // { date, sellers, treasurer, closed, closeInfo }
   let localSales = LS.get('localSales', {});   // { 'yyyy-mm-dd': [{id,total}] }
   let training = LS.get('training', false);
+  const TRAIN_REMIND_MS = 20 * 60000;
+  let trainAck = 0, trainAsking = false;
   let skewMs = 0;
   let cart = [];                               // { key, code, pack, qty, price, name, unit }
   let cust = { type: null, memberId: '', memberName: '' };
@@ -89,6 +91,20 @@
     if (off) $('skewBanner').textContent = '⚠️ นาฬิกามือถือเครื่องนี้คลาดจากเวลาจริง ' + Math.round(Math.abs(skewMs) / 60000) + ' นาที ให้ตั้งเวลาอัตโนมัติในการตั้งค่ามือถือ';
     $('trainBanner').classList.toggle('hidden', !training);
     document.body.classList.toggle('training', training);
+    if (training && Date.now() - trainAck >= TRAIN_REMIND_MS && !Swal.isVisible() && !trainAsking) trainRemind();
+  }
+
+  // โหมดฝึก: เตือนทันทีที่เปิดแอป และทุก 20 นาที ต้องกดรับทราบ
+  async function trainRemind() {
+    trainAsking = true;
+    const r = await Swal.fire({
+      icon: 'warning', title: '🎓 นี่คือโหมดฝึกขาย',
+      html: 'บิลที่กดบันทึก <b>จะไม่เข้าระบบ</b> สต็อกไม่ลด ยอดขายไม่นับ<br><br>ถ้ากำลัง<b>ขายของจริง</b> ให้กด "ปิดโหมดฝึก" ทันที',
+      showCancelButton: true, confirmButtonText: 'รับทราบ ฝึกต่อ', cancelButtonText: '🛒 ปิดโหมดฝึก ขายจริง',
+      confirmButtonColor: '#ef6c00', cancelButtonColor: '#2e7d32', allowOutsideClick: false, allowEscapeKey: false,
+    });
+    trainAsking = false; trainAck = Date.now();
+    if (!r.isConfirmed) { training = false; LS.set('training', false); tick(); toast('ปิดโหมดฝึกแล้ว บิลต่อจากนี้เข้าระบบจริง', 'success'); }
   }
 
   function setStatus() {
@@ -430,7 +446,7 @@
     if (a === 'sync') { await flush(); toast(queue.length ? 'ยังส่งไม่ได้ (ไม่มีเน็ต)' : 'ส่งครบแล้ว', queue.length ? 'warning' : 'success'); }
     if (a === 'train') {
       const r = await Swal.fire({ title: training ? 'ปิดโหมดฝึก?' : 'เปิดโหมดฝึกขาย?', text: training ? 'กลับไปบันทึกการขายจริง' : 'รายการที่บันทึกระหว่างฝึกจะไม่เข้าระบบ', showCancelButton: true, confirmButtonText: 'ตกลง', cancelButtonText: 'ยกเลิก' });
-      if (r.isConfirmed) { training = !training; LS.set('training', training); tick(); }
+      if (r.isConfirmed) { training = !training; LS.set('training', training); trainAck = Date.now(); tick(); }
     }
   };
 

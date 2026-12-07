@@ -90,6 +90,11 @@ label.f { display: block; font-size: 13.5px; color: var(--muted); margin: 10px 0
 .list-row:hover { background: var(--p50); }
 .thumb { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--p100); display: grid; place-items: center; color: var(--p500); flex: none; }
 .training { background: repeating-linear-gradient(45deg, #fff3e0, #fff3e0 12px, #ffe0b2 12px, #ffe0b2 24px); }
+#trainBanner { background: #ef6c00; color: #fff; font-size: 17px; font-weight: 700; line-height: 1.3; }
+#trainBanner small { font-size: 12.5px; font-weight: 400; opacity: .95; }
+body.training .topbar { background: linear-gradient(135deg, #e65100, #ff9800) !important; }
+.trainMark { display: none; }
+body.training .trainMark { display: block; position: fixed; left: 50%; top: 55%; transform: translate(-50%, -50%) rotate(-25deg); font-size: 22vw; font-weight: 900; color: rgba(230, 81, 0, .09); pointer-events: none; z-index: 5; white-space: nowrap; }
 
 /* หน้าครู */
 .layout { display: flex; min-height: calc(100vh - 56px); }
