@@ -316,6 +316,7 @@
         <button class="btn yellow" id="pShelf">🪧 พิมพ์ป้ายราคาชั้นวาง</button>
         <button class="btn purple" id="pCat">📖 พิมพ์แคตตาล็อกสแกน</button>
         <button class="btn" id="pList">🖨️ พิมพ์รายการสินค้า</button>
+        <button class="btn" id="pCheck" title="เทียบยอดคงเหลือกับบัตรคุมทุกสินค้า">🔍 ตรวจยอดคงเหลือ</button>
       </div>
       <div class="chips" style="margin:-4px 0 10px"><button class="chip ${prodCat ? '' : 'on'}" data-pc="">ทั้งหมด (${S.products.filter(p => p.active !== 'เลิกขาย').length})</button>${cats.map(c => `<button class="chip ${prodCat === c ? 'on' : ''}" data-pc="${esc(c)}">${CAT_ICON[c] || '🏷️'} ${esc(c)} (${S.products.filter(p => p.category === c && p.active !== 'เลิกขาย').length})</button>`).join('')}
         <button class="chip ${showGone ? 'on' : ''}" id="pGone" style="margin-left:auto">⛔ ที่เลิกขาย (${goneCount})</button></div>
@@ -333,6 +334,7 @@
     $('content').querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { prodCat = b.dataset.pc; products(); });
     $('pAdd').onclick = () => productForm(null);
     $('pQR').onclick = printQR;
+    $('pCheck').onclick = stockCheck;
     $('pList').onclick = () => printProdList(list, showGone ? 'สินค้าที่เลิกขาย' : prodCat ? 'หมวด' + prodCat : 'ทุกหมวด', prodFilter);
     $('pShelf').onclick = printShelf;
     $('pCat').onclick = printCatalog;
@@ -610,6 +612,26 @@
   }
 
   // ป้ายติดโต๊ะขาย: QR ของ "ลิงก์หน้าร้าน" (ไม่ใช่ QR ลงทะเบียน) พิมพ์ทิ้งไว้ถาวรได้
+  // ตรวจยอดคงเหลือเทียบบัตรคุม แล้วปรับให้ตรง (ไม่ลงขาดทุน ไม่กระทบเงินสด)
+  async function stockCheck() {
+    busy('กำลังตรวจสินค้าทุกรายการ…');
+    let d; try { d = await call('stockCheck'); Swal.close(); } catch (e) { Swal.close(); return alertErr(e); }
+    if (!d.list.length) return Swal.fire({ icon: 'success', title: 'ยอดคงเหลือถูกต้องทุกรายการ', text: 'ตรวจ ' + d.checked + ' รายการ ตรงกับบัตรคุมทั้งหมด' });
+    const r = await Swal.fire({ icon: 'warning', title: 'ยอดคงเหลือไม่ตรงบัตรคุม ' + d.list.length + ' รายการ', width: 680, focusConfirm: false,
+      html: `<div style="text-align:left"><p class="small muted">บัตรคุมคิดจากรายการจริงทุกรายการ (รับเข้า/ยกมา − ขาย − ตัดสต็อก ± โอน) จึงเชื่อถือได้มากกว่า</p>
+        <table class="t"><tr><th></th><th>สินค้า</th><th class="n">หน้าสินค้า</th><th class="n">บัตรคุม</th><th class="n">ต่าง</th></tr>
+        ${d.list.map(x => `<tr><td><input type="checkbox" data-sk="${esc(x.code)}" checked ${ro()}></td><td>${esc(x.code)} ${esc(x.name)}</td><td class="n">${x.stock}</td><td class="n b">${x.card}</td>
+          <td class="n ${x.diff > 0 ? 'bad' : ''}">${x.diff > 0 ? '+' : ''}${x.diff} ${esc(x.unit)}</td></tr>`).join('')}</table>
+        <p class="small" style="margin-top:8px">กด "ปรับให้ตรงบัตรคุม" = แก้ตัวเลขคงเหลือให้เท่าบัตรคุม <b>ไม่ลงเป็นขาดทุน ไม่กระทบสมุดเงินสด</b> และบันทึกประวัติว่าใครปรับ<br>
+        <span class="muted">ถ้าตรวจนับของจริงแล้วไม่ตรงกับบัตรคุมอีก ให้ใช้เมนูตัดสต็อก (ของหาย/เสีย) หรือรับเข้า (ของเกิน) ตามปกติ</span></p></div>`,
+      showCancelButton: true, showConfirmButton: can(), confirmButtonText: 'ปรับให้ตรงบัตรคุม', cancelButtonText: 'ปิด', confirmButtonColor: '#6a1b9a',
+      preConfirm: () => { const codes = [...document.querySelectorAll('[data-sk]:checked')].map(x => x.dataset.sk); if (!codes.length) { Swal.showValidationMessage('เลือกอย่างน้อย 1 รายการ'); return false; } return codes; } });
+    if (!r.isConfirmed) return;
+    const s2 = await save('stockSync', { codes: r.value }, 'ปรับยอดคงเหลือแล้ว');
+    await reload(); products();
+    return s2;
+  }
+
   // พิมพ์รายการสินค้า (ตามที่กรองบนจอ) · แบบครู มีต้นทุน / แบบหน้าร้าน ไม่มีต้นทุน · ช่องนับได้จริงสำหรับตรวจนับ
   async function printProdList(list, scope, q) {
     if (!list.length) return toast('ไม่มีสินค้าให้พิมพ์', 'warning');
