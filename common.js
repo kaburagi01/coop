@@ -69,11 +69,16 @@
       img.onload = () => {
         const s = Math.min(img.width, img.height);
         const cv = document.createElement('canvas');
-        cv.width = cv.height = size;
-        cv.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+        let out = '';
+        // รูปใหญ่ชัด แต่ต้องไม่เกิน ~42,000 ตัวอักษร (ช่องใน Google Sheets รับได้ 50,000) ถ้าเกินให้ลดขนาดลงทีละขั้น
+        for (let px = size; ; px = Math.round(px * 0.85)) {
+          cv.width = cv.height = px;
+          cv.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, px, px);
+          let q = 0.75; out = cv.toDataURL('image/jpeg', q);
+          while (out.length > 42000 && q > 0.45) { q -= 0.1; out = cv.toDataURL('image/jpeg', q); }
+          if (out.length <= 42000 || px < 120) break;
+        }
         URL.revokeObjectURL(url);
-        let q = 0.7, out = cv.toDataURL('image/jpeg', q);
-        while (out.length > 40000 && q > 0.3) { q -= 0.1; out = cv.toDataURL('image/jpeg', q); }
         resolve(out);
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('เปิดรูปไม่ได้')); };

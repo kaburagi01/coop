@@ -59,15 +59,23 @@
       $('title').textContent = 'สหกรณ์ ' + (S.settings.schoolName || 'โรงเรียน') + ' · หน้าครู';
       $('navWipe').classList.toggle('hidden', S.me.role !== 'owner');
       if (tab === 'wipe' && S.me.role !== 'owner') tab = 'dash';
+      applyHidden();
+      if (hidden().includes(tab)) tab = 'dash';
       go(tab);
     } catch (e) { if (e.code !== 'SESSION_EXPIRED') alertErr(e); }
   }
-  async function reload() { S = await call('adminInit'); }
+  async function reload() { S = await call('adminInit'); applyHidden(); }
+  // เมนูที่ซ่อน (ตั้งในหน้าตั้งค่า) · ตั้งค่าซ่อนไม่ได้
+  function hidden() { try { const a = JSON.parse((S && S.settings.hiddenMenus) || '[]'); return Array.isArray(a) ? a.filter(x => x !== 'settings') : []; } catch (e) { return []; } }
+  function applyHidden() {
+    const h = hidden();
+    $('nav').querySelectorAll('button[data-t]').forEach(b => { if (b.id !== 'navWipe') b.classList.toggle('hidden', h.includes(b.dataset.t)); });
+  }
 
   function go(t) {
     tab = t;
     $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-    const fn = { dash, days, reports, products, receive, writeoff, members, staff, finance, settings, wipe, book, receipts }[t];
+    const fn = { dash, days, reports, products, receive, writeoff, members, staff, finance, settings, wipe, book, receipts, hours }[t];
     $('content').innerHTML = '<p class="muted">กำลังโหลด…</p>';
     Promise.resolve(fn()).catch(alertErr);
   }
@@ -126,6 +134,7 @@
     $('content').innerHTML = `
       <div class="hero"><div><div class="hh">${hello} ${esc(S.me.name)} 👋</div><div class="hs">${thaiDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · สหกรณ์${esc(S.settings.schoolName || '')}</div></div>
         <div class="qa"><button class="btn" data-go="receive">📥 รับสินค้าเข้า</button><button class="btn" data-go="reports">📄 พิมพ์เอกสาร</button><button class="btn" data-go="products">📦 สินค้า</button></div></div>
+      ${shopLine(d.shop, d.unclosedDays)}
       ${d.pendingDays.length ? `<div class="alert yellow">🔔 มี <b>${d.pendingDays.length} วัน</b>ที่ปิดร้านแล้วรอครูตรวจ <button class="btn sm yellow" data-go="days">ไปตรวจ</button></div>` : ''}
       <div class="kpis">
         ${stat('💵', 'k1', 'ยอดขายวันนี้', baht(d.today.sales), `${d.today.bills} บิล · กำไร ${baht(d.today.profit)}`)}
@@ -142,6 +151,105 @@
           <p class="small muted" style="margin-top:10px">ของเสียหาย/หมดอายุเดือนนี้ ${baht(d.lossMonth)}</p></div>
       </div>`;
     $('content').querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+  }
+
+  // แถบสถานะร้าน + เตือนวันที่เปิดร้านแล้วไม่ได้ปิด
+  function shopLine(st, unclosed) {
+    if (!st) return '';
+    const today = ymd(), bad = (unclosed || []).filter(x => x < today || (x === today && !st.open));
+    return `<div class="alert ${st.open ? 'green' : ''}" style="${st.open ? 'background:#e8f5e9;color:#1b5e20' : 'background:#eceff1;color:#37474f'}">${st.open ? '🟢 <b>ร้านเปิดอยู่</b>' : '🔴 <b>ร้านปิดอยู่</b>'} · ${esc(st.reason || '')}${st.open && st.closes ? ' · ปิด ' + esc(st.closes) + ' น.' : ''}${!st.open && st.next ? ' · เปิดครั้งถัดไป ' + esc(st.next) : ''}
+        <button class="btn sm" data-go="hours">🕐 จัดการเวลาเปิดร้าน</button></div>
+      ${bad.length ? `<div class="alert" style="background:#ffebee;color:#b71c1c;border:1px solid #ef9a9a">🚨 <b>เปิดร้านแล้วไม่ได้ปิดร้าน ${bad.length} วัน:</b> ${bad.map(x => esc(thaiDate(x))).join(', ')}<br><span class="small">นักเรียนไม่ได้กดปิดร้าน/ส่งยอดเงิน · ตามนักเรียนเวรวันนั้น หรือดูในเมนูวันขาย</span> <button class="btn sm red" data-go="days">ไปดูวันขาย</button></div>` : ''}`;
+  }
+
+  /* ---------------- เวลาเปิดร้าน ---------------- */
+  async function hours() {
+    const d = await call('shopInfo'), st = d.shop, ov = d.override, today = ymd(), ed = can();
+    const DOW = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+    const dt = s => s ? thaiDate(s.slice(0, 10)) + (s.length > 10 ? ' ' + s.slice(11, 16) + ' น.' : '') : '';
+    const ovOn = ov && ov.mode && (!ov.until || ov.until > new Date(Date.now()).toLocaleString('sv-SE', { timeZone: 'Asia/Bangkok' }).slice(0, 16));
+    const unc = (d.unclosed || []).filter(x => x < today || (x === today && !st.open));
+    $('content').innerHTML = `<h2 class="page">🕐 เวลาเปิดร้าน</h2>
+      ${unc.length ? `<div class="alert" style="background:#ffebee;color:#b71c1c;border:1px solid #ef9a9a">🚨 เปิดร้านแล้วไม่ได้ปิด: ${unc.map(x => esc(thaiDate(x))).join(', ')}</div>` : ''}
+      <div class="card" style="border-left:6px solid ${st.open ? '#2e7d32' : '#c62828'}">
+        <div style="font-size:22px;font-weight:700">${st.open ? '🟢 ร้านเปิดอยู่' : '🔴 ร้านปิดอยู่'}</div>
+        <div>${esc(st.reason || '')}${st.open && st.closes ? ' · ปิด ' + esc(st.closes) + ' น.' : ''}${!st.open && st.next ? ' · เปิดครั้งถัดไป <b>' + esc(st.next) + '</b>' : ''}</div>
+        ${ovOn ? `<div class="alert yellow" style="margin-top:8px">⚡ คำสั่งฉุกเฉิน: <b>${ov.mode === 'close' ? 'สั่งปิด' : 'เปิดพิเศษ'}</b> ${ov.until ? 'ถึง ' + esc(dt(ov.until)) : '(จนกว่าจะสั่งเปิด)'} · ${esc(ov.reason)} · โดย ${esc(ov.by)}</div>` : ''}
+        ${ed ? `<div class="row wrap" style="margin-top:10px;gap:8px">
+          <button class="btn red" id="hCloseDay">⛔ ปิดทันที ถึงสิ้นวันนี้</button>
+          <button class="btn red" id="hCloseInf">⛔ ปิดจนกว่าจะสั่งเปิด</button>
+          <button class="btn green" id="hOpen">🔓 เปิดพิเศษถึงเวลา…</button>
+          ${ovOn ? '<button class="btn" id="hClear">↩️ ยกเลิกคำสั่ง กลับไปตามตาราง</button>' : ''}</div>
+          <p class="small muted">ใช้ได้เฉพาะผู้มีสิทธิ์แก้ไข · ทุกคำสั่งถูกบันทึกในประวัติด้านล่าง · ร้านที่ถูกสั่งปิด นักเรียนยังปิดร้านนับเงินได้ แต่ขายเพิ่มไม่ได้</p>` : ''}
+      </div>
+      <div class="card"><h2>📅 เวลาทำการประจำสัปดาห์</h2>
+        <table class="t" style="max-width:520px"><tr><th>วัน</th><th>เปิดร้าน</th><th>เวลาเปิด</th><th>เวลาปิด</th></tr>
+        ${[1, 2, 3, 4, 5, 6, 0].map(w => { const h = d.hours[w] || d.hours[String(w)]; return `<tr><td>${DOW[w]}</td><td class="c"><input type="checkbox" id="hw${w}" ${h ? 'checked' : ''} ${ro()}></td>
+          <td><input type="time" id="ha${w}" value="${h ? h[0] : '07:00'}" ${ro()}></td><td><input type="time" id="hz${w}" value="${h ? h[1] : '15:30'}" ${ro()}></td></tr>`; }).join('')}</table>
+        <button class="btn green" id="hSave" style="margin-top:8px" ${ro()}>บันทึกเวลาทำการ</button>
+        <p class="small muted">นอกเวลานี้ หน้าร้านจะขึ้นว่า "ร้านปิด" เปิดร้านไม่ได้ และขายเพิ่มไม่ได้ (แต่ปิดร้าน/นับเงินได้เสมอ)</p></div>
+      <div class="card"><h2>🗓️ ปฏิทินวันหยุด / เปิดพิเศษ</h2>
+        ${ed ? `<div class="formgrid">
+          <div><label class="f">ตั้งแต่วันที่</label><input type="date" id="cFrom" value="${today}"></div><div><label class="f">ถึงวันที่</label><input type="date" id="cTo" value="${today}"></div>
+          <div><label class="f">ประเภท</label><select id="cMode"><option value="ปิด">ปิดร้าน (วันหยุด/ปิดเทอม/กิจกรรม)</option><option value="เปิดพิเศษ">เปิดพิเศษ (เช่น เสาร์ที่มีเรียนชดเชย)</option></select></div>
+          <div id="cTimes" hidden><label class="f">เวลาเปิด–ปิด</label><div class="row"><input type="time" id="cStart" value="08:00"><input type="time" id="cEnd" value="12:00"></div></div>
+          <div class="full"><label class="f">หมายเหตุ *</label><input type="text" id="cNote" placeholder="เช่น ปิดภาคเรียน / วันหยุดชดเชย / กีฬาสี"></div></div>
+          <button class="btn purple" id="cAdd" style="margin-top:8px">+ เพิ่มในปฏิทิน</button>` : ''}
+        <table class="t" style="margin-top:10px"><tr><th>วันที่</th><th>ประเภท</th><th>หมายเหตุ</th><th>โดย</th><th></th></tr>
+        ${d.calendar.map(c => `<tr><td>${esc(thaiDate(c.from))}${c.to !== c.from ? ' – ' + esc(thaiDate(c.to)) : ''}</td><td>${c.mode === 'ปิด' ? '<span class="tag red">ปิด</span>' : '<span class="tag green">เปิดพิเศษ ' + esc(c.start) + '–' + esc(c.end) + '</span>'}</td>
+          <td>${esc(c.note)}</td><td class="small">${esc(c.by)}</td><td>${ed ? `<button class="btn sm red" data-cd="${esc(c.id)}">ลบ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ไม่มีรายการ</td></tr>'}</table></div>
+      <div class="card"><h2>🔑 รหัสเวร (เครื่องชั่วคราว)</h2>
+        <p class="small muted">ใช้เมื่อนักเรียนเวรยืมมือถือเครื่องใหม่ที่ยังไม่ได้ลงทะเบียน · นักเรียนเปิดหน้าร้าน แล้วพิมพ์รหัส 6 หลักนี้ในช่องลงทะเบียน · เครื่องนั้นขายได้ถึง 23:59 น. ของวันนั้นเท่านั้น · 1 วันมี 1 รหัส (สร้างใหม่ = รหัสเดิมใช้ไม่ได้)</p>
+        ${ed ? `<div class="row wrap"><input type="date" id="dcDate" value="${today}" min="${today}" style="max-width:180px"><button class="btn purple" id="dcAdd">+ สร้างรหัสเวร</button></div>` : ''}
+        <table class="t" style="margin-top:10px"><tr><th>วันที่</th><th>รหัส</th><th>ใช้ไปแล้ว</th><th>สร้างโดย</th><th></th></tr>
+        ${d.dutycodes.map(c => `<tr><td>${esc(thaiDate(c.date))}${c.date === today ? ' <span class="tag green">วันนี้</span>' : ''}</td><td><b style="font-size:24px;letter-spacing:4px;font-family:monospace">${esc(c.code)}</b></td><td class="c">${num(c.used)} เครื่อง</td><td class="small">${esc(c.by)}</td>
+          <td class="nowrap"><button class="btn sm blue" data-dp="${esc(c.date)}">🖨️ พิมพ์</button> ${ed ? `<button class="btn sm red" data-dd="${esc(c.date)}">ลบ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีรหัส</td></tr>'}</table></div>
+      <div class="card"><h2>📜 ประวัติคำสั่ง (30 รายการล่าสุด)</h2>
+        <table class="t"><tr><th>เวลา</th><th>ผู้สั่ง</th><th>คำสั่ง</th><th>รายละเอียด</th></tr>
+        ${d.log.map(l => `<tr><td class="nowrap small">${esc(String(l.at).slice(0, 16))}</td><td class="small">${esc(l.by)}</td><td>${esc(l.action)}</td><td class="small">${esc(l.detail)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">ยังไม่มี</td></tr>'}</table></div>`;
+    const again = () => hours();
+    const askReason = async (title, extraHtml) => {
+      const r = await Swal.fire({ title, html: (extraHtml || '') + '<label class="f" style="text-align:left">เหตุผล *</label><input type="text" id="ovR" class="swal2-input" style="margin:0;width:100%" placeholder="เช่น ไฟดับ / ประชุมผู้ปกครอง / ครูไม่อยู่">',
+        showCancelButton: true, confirmButtonText: 'ยืนยัน', cancelButtonText: 'ยกเลิก', focusConfirm: false,
+        preConfirm: () => { const v = $('ovR').value.trim(); if (!v) { Swal.showValidationMessage('ระบุเหตุผล'); return false; } return { reason: v, t: $('ovT') ? $('ovT').value : '' }; } });
+      return r.isConfirmed ? r.value : null;
+    };
+    if (ed) {
+      $('hCloseDay').onclick = async () => { const v = await askReason('ปิดร้านทันที ถึงสิ้นวันนี้'); if (!v) return; await save('shopOverride', { mode: 'close', until: today + ' 23:59', reason: v.reason }, 'สั่งปิดร้านแล้ว'); again(); };
+      $('hCloseInf').onclick = async () => { const v = await askReason('ปิดร้านจนกว่าจะสั่งเปิด', '<p class="small">ร้านจะปิดทุกวันจนกว่าครูจะกด "ยกเลิกคำสั่ง"</p>'); if (!v) return; await save('shopOverride', { mode: 'close', until: '', reason: v.reason }, 'สั่งปิดร้านแล้ว'); again(); };
+      $('hOpen').onclick = async () => {
+        const v = await askReason('เปิดร้านพิเศษ (วันนี้)', '<label class="f" style="text-align:left">เปิดได้ถึงเวลา *</label><input type="time" id="ovT" class="swal2-input" style="margin:0;width:100%" value="16:30">');
+        if (!v) return; if (!/^\d{2}:\d{2}$/.test(v.t)) return toast('ระบุเวลา', 'warning');
+        await save('shopOverride', { mode: 'open', until: today + ' ' + v.t, reason: v.reason }, 'เปิดพิเศษแล้ว'); again();
+      };
+      if ($('hClear')) $('hClear').onclick = async () => { await save('shopOverride', { mode: 'clear' }, 'กลับไปใช้ตารางเวลาแล้ว'); again(); };
+      $('hSave').onclick = async () => {
+        const h = {};
+        for (let w = 0; w <= 6; w++) if ($('hw' + w).checked) { const a = $('ha' + w).value, z = $('hz' + w).value; if (!a || !z || a >= z) return toast('เวลาวัน' + DOW[w] + 'ไม่ถูกต้อง', 'warning'); h[w] = [a, z]; }
+        await save('hoursSave', { hours: h }, 'บันทึกเวลาทำการแล้ว'); again();
+      };
+      $('cMode').onchange = () => { $('cTimes').hidden = $('cMode').value !== 'เปิดพิเศษ'; };
+      $('cAdd').onclick = async () => {
+        const b = { from: $('cFrom').value, to: $('cTo').value || $('cFrom').value, mode: $('cMode').value, start: $('cStart').value, end: $('cEnd').value, note: $('cNote').value.trim() };
+        if (!b.note) return toast('ระบุหมายเหตุ', 'warning');
+        await save('calendarAdd', b, 'เพิ่มในปฏิทินแล้ว'); again();
+      };
+      $('content').querySelectorAll('[data-cd]').forEach(b => b.onclick = async () => { const c = await Swal.fire({ title: 'ลบรายการปฏิทินนี้?', showCancelButton: true, confirmButtonText: 'ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828' }); if (!c.isConfirmed) return; await save('calendarDel', { id: b.dataset.cd }, 'ลบแล้ว'); again(); });
+      $('dcAdd').onclick = async () => {
+        const date = $('dcDate').value || today;
+        if (d.dutycodes.some(c => c.date === date)) { const c = await Swal.fire({ icon: 'warning', title: 'มีรหัสของวันนี้แล้ว', text: 'สร้างใหม่แล้วรหัสเดิมจะใช้ลงทะเบียนเครื่องใหม่ไม่ได้ (เครื่องที่ลงทะเบียนไปแล้วยังใช้ได้ถึงสิ้นวัน)', showCancelButton: true, confirmButtonText: 'สร้างใหม่', cancelButtonText: 'ยกเลิก' }); if (!c.isConfirmed) return; }
+        const r = await save('dutyCodeCreate', { date });
+        await Swal.fire({ icon: 'success', title: 'รหัสเวร ' + thaiDate(date), html: `<div style="font-size:44px;font-weight:700;letter-spacing:8px;font-family:monospace">${esc(r.row.code)}</div><p class="small">ให้นักเรียนพิมพ์ในช่องลงทะเบียนของหน้าร้าน · ใช้ได้เฉพาะ ${esc(thaiDate(date))}</p>` });
+        again();
+      };
+      $('content').querySelectorAll('[data-dd]').forEach(b => b.onclick = async () => { const c = await Swal.fire({ title: 'ลบรหัสเวรวันนี้?', text: 'เครื่องที่ลงทะเบียนไปแล้วยังใช้ได้ถึงสิ้นวัน ถ้าต้องการหยุดเครื่องนั้น ให้ยกเลิกเครื่องในหน้าตั้งค่า', showCancelButton: true, confirmButtonText: 'ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828' }); if (!c.isConfirmed) return; await save('dutyCodeDel', { date: b.dataset.dd }, 'ลบแล้ว'); again(); });
+    }
+    $('content').querySelectorAll('[data-dp]').forEach(b => b.onclick = () => {
+      const c = d.dutycodes.find(x => x.date === b.dataset.dp), url = new URL('index.html', location.href).href.replace(/index\.html$/, '');
+      const slip = `<div class="sl"><div class="h">🔑 รหัสเวรหน้าร้านสหกรณ์</div><div class="d">ใช้ได้เฉพาะ ${esc(thaiDate(c.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</div>
+        <div class="c">${esc(c.code)}</div><div class="s">ใช้เมื่อมือถือเครื่องนี้ยังไม่ได้ลงทะเบียน: เปิด ${esc(url)} → พิมพ์รหัสนี้ในช่องลงทะเบียน → ใส่ชื่อเจ้าของเครื่อง<br>เครื่องจะขายได้ถึง 23:59 น. ของวันนี้เท่านั้น · ห้ามให้คนนอกเห็นรหัส</div></div>`;
+      openPrint('รหัสเวร ' + c.date, slip + slip, `.sl{border:2px dashed #555;border-radius:10px;padding:14px 18px;margin:0 0 14mm;text-align:center}.h{font-size:22px;font-weight:700}.d{font-size:16px}.c{font-size:64px;font-weight:700;letter-spacing:14px;font-family:monospace;margin:6px 0}.s{font-size:13px;color:#333}`);
+    });
   }
 
   /* ---------------- รายงาน ---------------- */
@@ -296,7 +404,7 @@
         window.__pf = () => ({ cat: cat.trim(), agri });
         $('fPhoto').onchange = async e => {
           const f = e.target.files[0]; if (!f) return;
-          try { photo = await resizeImage(f, 160); $('fPhotoPrev').innerHTML = photoEl(photo, 'avatar'); } catch (er) { alertErr(er); }
+          try { photo = await resizeImage(f, 480); $('fPhotoPrev').innerHTML = photoEl(photo, 'avatar'); } catch (er) { alertErr(er); }
         };
         $('fPhotoDel').onclick = () => { photo = ''; $('fPhotoPrev').innerHTML = photoEl('', 'avatar'); };
       },
@@ -782,7 +890,7 @@
       <div class="tablebox"><table class="t"><tr><th></th><th>เลขที่สมาชิก</th><th>ชื่อ-สกุล</th><th>ชั้น</th><th>เลขที่</th><th>สถานะ</th><th></th></tr>
       ${list.map(m => `<tr><td>${m.photo ? `<img class="thumb" src="${m.photo}">` : '<div class="thumb">👤</div>'}</td><td>${esc(m.id)}</td><td>${esc(m.name)}</td><td>${esc(m.class)}</td><td>${esc(m.no)}</td>
         <td>${(m.status || 'ปกติ') === 'ปกติ' ? '<span class="tag green">ปกติ</span>' : `<span class="tag">${esc(m.status)}</span>`}</td>
-        <td><button class="btn sm" data-e="${esc(m.id)}" ${ro()}>แก้ไข</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีสมาชิก</td></tr>'}</table></div>`;
+        <td class="nowrap"><button class="btn sm" data-e="${esc(m.id)}" ${ro()}>แก้ไข</button> ${can() ? `<button class="btn sm red" data-del="${esc(m.id)}" title="ลบจริง ได้เฉพาะคนที่ไม่มีประวัติเลย (พิมพ์ผิด/เพิ่มซ้ำ)">🗑️</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีสมาชิก</td></tr>'}</table></div>`;
     $('mq').oninput = e => { memFilter = e.target.value; const pos = e.target.selectionStart; members(); $('mq').focus(); $('mq').setSelectionRange(pos, pos); };
     $('ms').onchange = e => { memStatus = e.target.value; members(); };
     $('mAdd').onclick = () => memberForm(null);
@@ -790,6 +898,30 @@
     $('mBook').onclick = () => printMembers('book', list);
     $('mCard').onclick = () => printMembers('card', list);
     $('content').querySelectorAll('[data-e]').forEach(b => b.onclick = () => memberForm(S.members.find(m => m.id === b.dataset.e)));
+    $('content').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+      const m = S.members.find(x => x.id === b.dataset.del);
+      const c = await Swal.fire({ icon: 'warning', title: 'ลบสมาชิกถาวร?', html: `<b>${esc(m.id)} ${esc(m.name)}</b><br><br><span class="small">ใช้สำหรับ<b>พิมพ์ผิด/เพิ่มซ้ำ</b>เท่านั้น · ลบได้เฉพาะคนที่ไม่เคยซื้อ ไม่มีหุ้น/เงินออม ไม่เคยเป็นเวร<br>ถ้าคนนี้ย้ายออกหรือจบ ให้กด "แก้ไข" แล้วเปลี่ยนสถานะแทน (ประวัติยังอยู่)</span>`,
+        showCancelButton: true, confirmButtonText: '🗑️ ลบถาวร', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828', reverseButtons: true });
+      if (!c.isConfirmed) return;
+      try { await save('deleteMember', { id: m.id }, 'ลบสมาชิกแล้ว'); } catch (e) { return; }
+      await reload(); members();
+    });
+  }
+  // เปลี่ยนสถานะเป็นย้ายออก/จบ: ถ้ายังอยู่ในตารางเวร/เจ้าหน้าที่ ถามว่าเอาออกด้วยไหม
+  async function offerRemoveDuty(id) {
+    const inOff = S.officers.filter(o => o.memberId === id), inRos = S.roster.filter(r => String(r.memberIds || '').split(',').includes(id));
+    if (!inOff.length && !inRos.length) return;
+    const m = S.members.find(x => x.id === id) || { name: id };
+    const what = [inOff.length ? 'เจ้าหน้าที่ (' + inOff.map(o => o.position).join(', ') + ')' : '', inRos.length ? 'เวรวัน' + inRos.map(r => WEEKDAYS[r.weekday]).join(', ') : ''].filter(Boolean).join(' และ ');
+    const c = await Swal.fire({ icon: 'question', title: 'คนนี้ยังอยู่ในตารางเวร', html: `<b>${esc(m.name)}</b> ยังเป็น ${esc(what)}<br>เอาออกด้วยไหม?`, showCancelButton: true, confirmButtonText: 'เอาออก', cancelButtonText: 'ไม่ต้อง' });
+    if (!c.isConfirmed) return;
+    if (inOff.length) await save('saveOfficers', { list: S.officers.filter(o => o.memberId !== id).map(o => ({ memberId: o.memberId, position: o.position })) });
+    if (inRos.length) {
+      const roster = {};
+      S.roster.forEach(r => { roster[r.weekday] = String(r.memberIds || '').split(',').filter(x => x && x !== id); });
+      await save('saveRoster', { days: roster });
+    }
+    toast('เอาออกจากเวร/เจ้าหน้าที่แล้ว');
   }
 
   // เทียบชื่อแบบตัดคำนำหน้าและช่องว่าง: "ด.ช. สมชาย  ใจดี" = "เด็กชายสมชาย ใจดี"
@@ -846,6 +978,8 @@
       if (!c.isConfirmed) return;
     }
     await save('saveMember', { member: value }, 'บันทึกสมาชิกแล้ว');
+    await reload();
+    if ((value.status || 'ปกติ') !== 'ปกติ') await offerRemoveDuty(value.id);
     await reload(); members();
   }
 
@@ -981,6 +1115,7 @@
   }
 
   /* ---------------- ตั้งค่า ---------------- */
+  const MENUS = [['dash', '📊 แดชบอร์ด'], ['reports', '📄 รายงาน'], ['days', '🗓️ วันขาย'], ['hours', '🕐 เวลาเปิดร้าน'], ['book', '📒 สมุดเงินสด'], ['receipts', '🧾 ใบเสร็จ'], ['products', '📦 สินค้า'], ['receive', '📥 รับสินค้าเข้า'], ['writeoff', '🗑️ ตัดสต็อก'], ['members', '👥 สมาชิก'], ['finance', '🏦 หุ้นและเงินออม'], ['staff', '🧑‍💼 เจ้าหน้าที่และเวร']];
   function settings() {
     const st = S.settings;
     const field = (k, label, ph) => `<div><label class="f">${label}</label><input type="text" id="s_${k}" value="${esc(st[k] || '')}" placeholder="${ph || ''}" ${ro()}></div>`;
@@ -1000,8 +1135,12 @@
         <button class="btn purple" id="dvAdd" ${ro()}>+ ลงทะเบียนมือถือหน้าร้าน (สร้าง QR)</button>
         <button class="btn" id="dvSign">🖨️ พิมพ์ป้าย QR เข้าหน้าร้าน</button>
         <table class="t" style="margin-top:10px"><tr><th>ชื่อเครื่อง</th><th>ลงทะเบียนเมื่อ</th><th>ใช้ล่าสุด</th><th>สถานะ</th><th></th></tr>
-        ${S.devices.map(d => `<tr><td>${esc(d.name)}</td><td>${esc(d.createdAt)}</td><td>${esc(d.lastSeen)}</td><td>${d.active === 'ใช่' ? '<span class="tag green">ใช้งาน</span>' : '<span class="tag red">ยกเลิกแล้ว</span>'}</td>
+        ${S.devices.filter(d => !d.expires || d.expires >= ymd()).map(d => `<tr><td>${esc(d.name)}${d.expires ? '<br><span class="small muted">ชั่วคราว ใช้ได้ถึง ' + esc(String(d.expires).slice(0, 16)) + '</span>' : ''}</td><td>${esc(d.createdAt)}</td><td>${esc(d.lastSeen)}</td><td>${d.active === 'ใช่' ? '<span class="tag green">ใช้งาน</span>' : '<span class="tag red">ยกเลิกแล้ว</span>'}</td>
           <td>${d.active === 'ใช่' && can() ? `<button class="btn sm red" data-rv="${esc(d.id)}">ยกเลิกเครื่อง</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีเครื่อง</td></tr>'}</table></div>
+      <div class="card"><h2>👁️ เมนูที่แสดง</h2>
+        <p class="small muted">ปิดเมนูที่ยังไม่ใช้ เพื่อไม่ให้สับสน (ข้อมูลไม่หาย เปิดกลับมาได้ทุกเมื่อ) · ตอนนี้ระยะที่ 1 ยังไม่ใช้ หุ้น/เงินออม จึงซ่อนไว้</p>
+        <div class="chips" id="hmList">${MENUS.map(([k, l]) => `<label class="chip" style="cursor:pointer"><input type="checkbox" data-hm="${k}" ${hidden().includes(k) ? '' : 'checked'} ${ro()}> ${l}</label>`).join('')}</div>
+        <button class="btn green" id="hmSave" style="margin-top:8px" ${ro()}>บันทึกเมนูที่แสดง</button></div>
       ${S.me.role === 'owner' ? `<div class="card"><h2>ผู้เข้าหน้าครู (Gmail)</h2>
         <div class="row wrap"><input type="email" id="adEmail" placeholder="อีเมล Gmail" style="max-width:260px"><input type="text" id="adName" placeholder="ชื่อ" style="max-width:200px">
           <select id="adRole" style="max-width:200px"><option value="admin">แอดมิน (แก้ไขได้)</option><option value="viewer">ดูอย่างเดียว</option></select><button class="btn purple" id="adAdd">+ เพิ่ม</button></div>
@@ -1020,6 +1159,11 @@
     };
     $('dvAdd').onclick = pairDevice;
     $('dvSign').onclick = printShopSign;
+    $('hmSave').onclick = async () => {
+      const list = [...document.querySelectorAll('[data-hm]')].filter(x => !x.checked).map(x => x.dataset.hm);
+      await save('saveHiddenMenus', { list }, 'บันทึกแล้ว');
+      await reload(); settings();
+    };
     $('content').querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => {
       const c = await Swal.fire({ icon: 'warning', title: 'ยกเลิกเครื่องนี้?', text: 'เครื่องนี้จะใช้ขายไม่ได้ทันที ต้องลงทะเบียนใหม่ถ้าจะใช้อีก', showCancelButton: true, confirmButtonText: 'ยกเลิกเครื่อง', cancelButtonText: 'ไม่', confirmButtonColor: '#c62828' });
       if (!c.isConfirmed) return;
@@ -1200,6 +1344,7 @@
       if (!status) return;
       let r; try { r = await save('finClose', { memberId: m.id, status }); } catch (e) { return; }
       if (r.tx.length) await finReceiptAsk(r.tx, 'ปิดบัญชีแล้ว จ่ายเงิน ' + money2(r.pay) + ' บาท');
+      await reload(); await offerRemoveDuty(m.id);
       await reload(); finMember(m.id);
     };
   }
@@ -1500,7 +1645,7 @@
       ['👦 นักเรียน (เลือกชื่อ)', ['รับค่าหุ้น', 'รับฝากเงินออม', 'ถอนเงินออม', 'คืนค่าหุ้น']],
       ['🏦 ธนาคาร', ['ฝากธนาคาร', 'ถอนเงินธนาคาร', 'ดอกเบี้ยธนาคาร']],
       ['🧾 รายจ่าย', ['ค่าหีบห่อ', 'จ่ายอื่นๆ']],
-    ];
+    ].filter(g => !(hidden().includes('finance') && g[1].some(k => FIN_KIND[k])));
     const hint = { 'ดอกเบี้ยธนาคาร': 'เข้าบัญชีธนาคาร ไม่กระทบเงินสด', 'จ่ายอื่นๆ': 'เช่น ค่าหลอดไฟ แฟ้มเอกสาร (ระบุรายละเอียด)', 'ฝากธนาคาร': 'เงินสดลด เงินฝากเพิ่ม', 'ถอนเงินธนาคาร': 'เงินฝากลด เงินสดเพิ่ม' };
     const members = sortMembers(S.members.filter(m => (m.status || 'ปกติ') === 'ปกติ'));
     let kind = '', cat = '';

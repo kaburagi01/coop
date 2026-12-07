@@ -26,6 +26,8 @@
 </div>
 <div class="banner red hidden" id="skewBanner"></div>
 <div class="banner hidden" id="netBanner"></div>
+<div class="banner hidden" id="hoursBanner"></div>
+<div class="banner yellow hidden" id="tempBanner"></div>
 <div class="banner hidden" id="trainBanner">🎓 โหมดฝึกขาย · บิลไม่เข้าระบบ<br><small>ขายของจริง? กด ☰ เมนู → ปิดโหมดฝึก</small></div>
 <div class="trainMark" aria-hidden="true">ฝึกขาย</div>
 
@@ -36,7 +38,7 @@
     <p class="muted" id="pairMsg">ให้ครูเปิดหน้าครู → ตั้งค่า → เครื่องหน้าร้าน → เพิ่มเครื่อง แล้วสแกน QR ที่ขึ้นบนจอ</p>
     <div id="pairReader"></div>
     <button class="btn purple block" id="btnPairScan">📷 สแกน QR ลงทะเบียน</button>
-    <label class="f" for="pairCode">หรือพิมพ์รหัสลงทะเบียน 8 ตัว</label>
+    <label class="f" for="pairCode">หรือพิมพ์รหัส: 8 ตัวจาก QR ครู หรือ <b>รหัสเวร 6 หลัก</b> (เครื่องชั่วคราว ใช้ได้วันนี้)</label>
     <div class="row"><input type="text" id="pairCode" class="grow" autocomplete="off" style="text-transform:uppercase"><button class="btn green" id="btnPairCode">ลงทะเบียน</button></div>
   </div>
 </main>
@@ -48,14 +50,17 @@
 <main id="scrOpen" class="hidden">
   <div class="card">
     <h2>เปิดร้าน · <span id="openDate"></span></h2>
-    <label class="f">นักเรียนเวรวันนี้ (แตะเพื่อเลือก/ยกเลิก)</label>
+    <label class="f">✅ ติ๊กคนที่มาวันนี้ (เวรประจำวัน) · <span id="pickCount" class="small muted"></span></label>
     <div class="chips" id="sellerChips"></div>
+    <label class="f small">คนมาแทน / เจ้าหน้าที่คนอื่น</label>
+    <div class="chips" id="otherChips"></div>
     <div class="row" style="margin-top:8px"><input type="text" id="addSeller" class="grow" inputmode="numeric" placeholder="เพิ่มคนอื่น: พิมพ์เลขที่สมาชิก"><button class="btn sm" id="btnAddSeller">เพิ่ม</button></div>
     <label class="f" for="selTreasurer">เหรัญญิก (ผู้รับเงินตอนปิดร้าน)</label>
     <select id="selTreasurer"></select>
     <p class="small muted" id="teacherLine"></p>
   </div>
-  <button class="btn green block" id="btnOpen" style="font-size:19px;padding:14px">เปิดร้าน</button>
+  <div id="openHoursMsg"></div>
+  <button class="btn green block" id="btnOpen" style="font-size:19px;padding:14px">ยืนยันเวรและเปิดร้าน</button>
 </main>
 
 <!-- ขาย -->
