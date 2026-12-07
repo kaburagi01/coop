@@ -290,7 +290,7 @@
         const p = S.products.find(x => x.code === code);
         const ev = {};
         const get = d => ev[d] || (ev[d] = { in: 0, out: 0, notes: [] });
-        R.movesObj.filter(x => x.code === code).forEach(x => { const e = get(x.date); if (x.type === 'เปลี่ยนสินค้า') e.notes.push(`ผู้ขายเปลี่ยนของใหม่ให้ ${x.price}: ${x.reason}`); else if (x.qty >= 0) { e.in += x.qty; e.notes.push(`${x.type} ทุน ${x.unitCost}`); } else { e.out += -x.qty; e.notes.push((x.type === 'คืนผู้ขาย' ? `คืนผู้ขาย ได้เงินคืน ${x.price}: ` : '') + x.reason); } });
+        R.movesObj.filter(x => x.code === code).forEach(x => { const e = get(x.date); if (x.type === 'เปลี่ยนสินค้า') e.notes.push(`ผู้ขายเปลี่ยนของใหม่ให้ ${x.price}: ${x.reason}`); else if (x.qty >= 0) { e.in += x.qty; e.notes.push(x.type === 'โอนเข้า' ? `${x.reason} ทุน ${x.unitCost}` : `${x.type} ทุน ${x.unitCost}`); } else { e.out += -x.qty; e.notes.push((x.type === 'คืนผู้ขาย' ? `คืนผู้ขาย ได้เงินคืน ${x.price}: ` : '') + x.reason); } });
         R.salesObj.filter(x => x.code === code).forEach(x => { get(x.date).out += num(x.baseQty); });
         const open = num(R.openingStock[code]);
         const ds = Object.keys(ev).sort();

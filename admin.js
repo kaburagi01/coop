@@ -193,6 +193,7 @@
       const c = esc(p.code), b = [];
       if (p.active === 'ใช่') b.push(`<button class="btn sm yellow" data-st="${c}" data-to="พักขาย" title="ของขาด หามาเติมไม่ได้ชั่วคราว">⏸️ พักขาย</button>`);
       if (p.active === 'พักขาย') b.push(`<button class="btn sm green" data-st="${c}" data-to="ใช่">▶️ เริ่มขาย</button>`);
+      if (p.active !== 'เลิกขาย' && num(p.stock) > 0) b.push(`<button class="btn sm" data-tf="${c}" title="แยกเป็นหลายชนิด หรือย้ายไปสินค้าอื่น ไม่มีเงินเข้าออก">🔀 แยก/โอน</button>`);
       if (p.active !== 'เลิกขาย') b.push(`<button class="btn sm red" data-gone="${c}" title="ไม่นำมาขายอีก ประวัติยังอยู่">⛔ เลิกขาย</button>`);
       if (p.active === 'เลิกขาย' && owner) b.push(`<button class="btn sm" data-st="${c}" data-to="พักขาย">↩️ นำกลับมา</button>`);
       if (!p.used) b.push(`<button class="btn sm" data-del="${c}" title="ยังไม่เคยรับเข้า/ขาย ลบได้">🗑️ ลบ</button>`);
@@ -236,6 +237,7 @@
       await save('setProductActive', { code: p.code, status: to }, 'บันทึกแล้ว');
       await reload(); products();
     });
+    $('content').querySelectorAll('[data-tf]').forEach(b => b.onclick = () => transferDlg(S.products.find(x => x.code === b.dataset.tf)));
     $('content').querySelectorAll('[data-gone]').forEach(b => b.onclick = () => discontinue(S.products.find(x => x.code === b.dataset.gone)));
     $('content').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
       const p = S.products.find(x => x.code === b.dataset.del);
@@ -369,6 +371,71 @@
       },
     });
     return isConfirmed ? value : null;
+  }
+
+  async function transferDlg(src) {
+    const avg = num(src.avgCost), stock = num(src.stock);
+    const r2 = n => Math.round(n * 100) / 100, r4 = n => Math.round(n * 10000) / 10000;
+    const rows = [{ t: '', sq: '', q: '', c: '', cEdit: false, price: '' }, { t: '', sq: '', q: '', c: '', cEdit: false, price: '' }];
+    const opts = S.products.filter(p => sellable(p) && p.code !== src.code).map(p => `<option value="${esc(p.code)} · ${esc(p.name)}">`).join('');
+    const known = v => S.products.find(p => p.code === codeFromPicker(v) && p.code !== src.code && sellable(p));
+    const fill = r => { const q = num(r.q), sq = num(r.sq) || q; if (!r.cEdit) r.c = q > 0 ? r4(sq * avg / q) : ''; };
+    const sums = () => { let sq = 0, v = 0; rows.forEach(r => { const q = num(r.q); if (q > 0) { sq += num(r.sq) || q; v += q * num(r.c); } }); return { sq: r2(sq), v: r2(v), out: r2(r2(sq) * avg) }; };
+    const draw = () => {
+      const t = sums(), okQ = t.sq <= stock + 0.0001, okV = Math.abs(t.v - t.out) <= 0.05 * rows.length + 0.01;
+      $('tfRows').innerHTML = rows.map((r, i) => { const k = known(r.t), isNew = r.t.trim() && !k; return `<tr>
+        <td><input list="tfList" data-i="${i}" data-k="t" value="${esc(r.t)}" placeholder="เลือกสินค้า หรือพิมพ์ชื่อใหม่" style="min-width:170px">
+          ${isNew ? `<div class="small" style="color:#2e7d32">🆕 สร้างใหม่ · ราคาขาย <input type="number" min="0" step="any" data-i="${i}" data-k="price" value="${esc(r.price)}" style="width:70px"> บาท/${esc(src.unit)}</div>` : k ? `<div class="small muted">คงเหลือ ${num(k.stock)} ${esc(k.unit)} · ทุนเดิม ${num(k.avgCost)}</div>` : ''}</td>
+        <td><input type="number" min="0" step="any" data-i="${i}" data-k="sq" value="${esc(r.sq)}" placeholder="${esc(r.q) || ''}" style="width:70px"></td>
+        <td><input type="number" min="0" step="any" data-i="${i}" data-k="q" value="${esc(r.q)}" style="width:70px"></td>
+        <td><input type="number" min="0" step="any" data-i="${i}" data-k="c" value="${esc(r.c)}" style="width:80px"></td>
+        <td class="n">${baht(num(r.q) * num(r.c))}</td></tr>`; }).join('');
+      $('tfSum').innerHTML = `ตัดจาก ${esc(src.name)} <b style="color:${okQ ? 'inherit' : '#c62828'}">${t.sq}</b> / ${stock} ${esc(src.unit)} · มูลค่าที่โอนออก <b>${baht(t.out)}</b> · มูลค่ารับเข้ารวม <b style="color:${okV ? '#2e7d32' : '#c62828'}">${baht(t.v)}</b> ${okV ? '✅' : '❌ ต้องเท่ากัน'}`;
+      $('tfRows').querySelectorAll('[data-i]').forEach(inp => inp.onchange = () => {
+        const r = rows[inp.dataset.i], k = inp.dataset.k; r[k] = inp.value;
+        if (k === 'c') r.cEdit = inp.value !== ''; else fill(r);
+        draw();
+      });
+    };
+    const res = await Swal.fire({
+      title: '🔀 แยก/โอนสินค้า', width: 820,
+      html: `<div style="text-align:left"><p class="small" style="margin-top:0"><b>${esc(src.code)} ${esc(src.name)}</b> คงเหลือ ${stock} ${esc(src.unit)} · ทุนเฉลี่ย ${avg} บาท/${esc(src.unit)}</p>
+        <p class="small muted">ย้ายของไปสินค้าอื่น <b>ไม่ลงสมุดเงินสด ไม่เกิดขาดทุน</b> มูลค่าทุนรวมเท่าเดิม · ช่อง "ตัดจากต้นทาง" เว้นว่างได้ถ้าเท่ากับจำนวนที่ได้ (ใช้ตอนแยกหน่วย เช่น ไข่ 1 แผง → 30 ฟอง) · ทุน/หน่วยคิดจากทุนเฉลี่ยเดิมให้ แก้เองได้ถ้ารู้ทุนจริง แต่รวมแล้วต้องเท่าเดิม</p>
+        <datalist id="tfList">${opts}</datalist>
+        <div class="tablebox"><table class="t"><tr><th>ไปเป็นสินค้า</th><th>ตัดจากต้นทาง</th><th>จำนวนที่ได้</th><th>ทุน/หน่วย</th><th class="n">มูลค่า</th></tr><tbody id="tfRows"></tbody></table></div>
+        <button type="button" class="btn sm" id="tfAdd" style="margin-top:6px">+ เพิ่มแถว</button>
+        <p id="tfSum" class="small" style="margin:10px 0 4px"></p>
+        <label class="f">หมายเหตุ</label><input type="text" id="tfNote" placeholder="เช่น แยกลิขวิดแบบน้ำกับแบบเทป"></div>`,
+      showCancelButton: true, confirmButtonText: 'บันทึกการโอน', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#6a1b9a',
+      didOpen: () => { draw(); $('tfAdd').onclick = () => { rows.push({ t: '', sq: '', q: '', c: '', cEdit: false, price: '' }); draw(); }; },
+      preConfirm: () => {
+        const use = rows.filter(r => r.t.trim() && num(r.q) > 0);
+        if (!use.length) return Swal.showValidationMessage('ระบุสินค้าปลายทางและจำนวนอย่างน้อย 1 แถว');
+        if (rows.some(r => num(r.q) > 0 && !r.t.trim())) return Swal.showValidationMessage('มีแถวที่ใส่จำนวนแต่ยังไม่เลือกสินค้า');
+        for (const r of use) if (!known(r.t) && !(r.price !== '' && num(r.price) >= 0)) return Swal.showValidationMessage('ใส่ราคาขายของสินค้าใหม่ "' + r.t.trim() + '"');
+        const names = use.map(r => known(r.t) ? known(r.t).code : r.t.trim().toLowerCase());
+        if (new Set(names).size !== names.length) return Swal.showValidationMessage('มีสินค้าปลายทางซ้ำกัน');
+        const t = sums();
+        if (t.sq > stock + 0.0001) return Swal.showValidationMessage('ตัดจากต้นทางเกินคงเหลือ');
+        if (Math.abs(t.v - t.out) > 0.05 * rows.length + 0.01) return Swal.showValidationMessage('มูลค่ารับเข้ารวมต้องเท่ากับมูลค่าที่โอนออก ' + baht(t.out));
+        return { use, note: $('tfNote').value.trim() };
+      },
+    });
+    if (!res.isConfirmed) return;
+    const lines = [];
+    for (const r of res.value.use) {
+      let code = known(r.t) && known(r.t).code;
+      if (!code) code = (await save('saveProduct', { product: { name: r.t.trim(), price: num(r.price), unit: src.unit, category: src.category, agri: src.agri, group: src.group } })).code;
+      lines.push({ code, qty: num(r.q), srcQty: num(r.sq) || num(r.q), unitCost: num(r.c) });
+    }
+    const out = await save('transferStock', { from: src.code, lines, note: res.value.note });
+    await reload();
+    const left = num((S.products.find(x => x.code === src.code) || {}).stock);
+    if (Math.abs(left) < 0.0001 && src.active !== 'เลิกขาย') {
+      const c = await Swal.fire({ icon: 'success', title: 'โอนแล้ว ' + out.qty + ' ' + src.unit, html: `${esc(src.name)} เหลือ 0 แล้ว<br>ต้องการ <b>เลิกขาย</b> ${esc(src.name)} เลยไหม? (ประวัติยังอยู่ครบ)`, showCancelButton: true, confirmButtonText: '⛔ เลิกขาย', cancelButtonText: 'ยังไม่', confirmButtonColor: '#c62828' });
+      if (c.isConfirmed) { await save('setProductActive', { code: src.code, status: 'เลิกขาย' }, 'เลิกขายแล้ว'); await reload(); }
+    } else toast('โอนแล้ว ' + out.qty + ' ' + src.unit + ' (มูลค่า ' + baht(out.value) + ')', 'success');
+    products();
   }
 
   async function discontinue(p) {
