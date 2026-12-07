@@ -499,6 +499,25 @@
        .n { font-size: 15pt; font-weight: 700; line-height: 1.15; padding-right: 2mm; } .pr { font-size: 28pt; font-weight: 800; color: #4a148c; } .pr small { font-size: 11pt; font-weight: 400; } .pk { font-size: 11pt; }`);
   }
 
+  // ป้ายติดโต๊ะขาย: QR ของ "ลิงก์หน้าร้าน" (ไม่ใช่ QR ลงทะเบียน) พิมพ์ทิ้งไว้ถาวรได้
+  function printShopSign() {
+    const url = new URL('index.html', location.href).href.replace(/index\.html$/, '');
+    const st = S.settings;
+    openPrint('ป้ายเข้าหน้าร้าน', `<div class="sg">
+        <div class="t1">🛒 หน้าร้านสหกรณ์</div><div class="t2">${esc(st.coopName || '')} ${esc(st.schoolName || '')}</div>
+        <div class="q">${qrSvg(url, 8)}</div>
+        <div class="u">${esc(url)}</div>
+        <ol><li>เปิดกล้องมือถือ<b>ประจำร้าน</b> สแกน QR นี้ (หรือแตะไอคอนสหกรณ์บนหน้าจอโฮม)</li>
+          <li>เปิดด้วย <b>Chrome</b> (ไม่เปิดใน LINE / Facebook)</li>
+          <li>ถ้าขึ้นหน้า "ลงทะเบียนเครื่อง" แปลว่าเครื่องนี้ยังไม่ได้ลงทะเบียน <b>ให้แจ้งครู</b></li></ol>
+        <div class="nt">ป้ายนี้เป็นแค่ลิงก์เข้าหน้าร้าน ปลอดภัย เครื่องที่ไม่ได้ลงทะเบียนจะบันทึกการขายไม่ได้</div></div>`,
+      `.sg { text-align: center; padding: 10mm 12mm; border: 3px solid #6a1b9a; border-radius: 6mm; margin: 10mm auto; max-width: 170mm; }
+       .t1 { font-size: 30pt; font-weight: 800; color: #4a148c; } .t2 { font-size: 16pt; margin-bottom: 6mm; }
+       .q svg { width: 110mm; height: 110mm; margin: 0 auto; } .u { font-size: 11pt; color: #555; margin: 3mm 0 6mm; word-break: break-all; }
+       ol { text-align: left; font-size: 15pt; line-height: 1.6; margin: 0 auto; max-width: 150mm; }
+       .nt { margin-top: 6mm; font-size: 10pt; color: #777; }`);
+  }
+
   async function printCatalog() {
     const active = S.products.filter(sellable);
     if (!active.length) return toast('ยังไม่มีสินค้าที่ขายอยู่', 'warning');
@@ -979,6 +998,7 @@
       </div><button class="btn green" id="stSave" style="margin-top:12px" ${ro()}>บันทึก</button></div>
       <div class="card"><h2>เครื่องหน้าร้าน</h2>
         <button class="btn purple" id="dvAdd" ${ro()}>+ ลงทะเบียนมือถือหน้าร้าน (สร้าง QR)</button>
+        <button class="btn" id="dvSign">🖨️ พิมพ์ป้าย QR เข้าหน้าร้าน</button>
         <table class="t" style="margin-top:10px"><tr><th>ชื่อเครื่อง</th><th>ลงทะเบียนเมื่อ</th><th>ใช้ล่าสุด</th><th>สถานะ</th><th></th></tr>
         ${S.devices.map(d => `<tr><td>${esc(d.name)}</td><td>${esc(d.createdAt)}</td><td>${esc(d.lastSeen)}</td><td>${d.active === 'ใช่' ? '<span class="tag green">ใช้งาน</span>' : '<span class="tag red">ยกเลิกแล้ว</span>'}</td>
           <td>${d.active === 'ใช่' && can() ? `<button class="btn sm red" data-rv="${esc(d.id)}">ยกเลิกเครื่อง</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีเครื่อง</td></tr>'}</table></div>
@@ -999,6 +1019,7 @@
       await reload(); settings();
     };
     $('dvAdd').onclick = pairDevice;
+    $('dvSign').onclick = printShopSign;
     $('content').querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => {
       const c = await Swal.fire({ icon: 'warning', title: 'ยกเลิกเครื่องนี้?', text: 'เครื่องนี้จะใช้ขายไม่ได้ทันที ต้องลงทะเบียนใหม่ถ้าจะใช้อีก', showCancelButton: true, confirmButtonText: 'ยกเลิกเครื่อง', cancelButtonText: 'ไม่', confirmButtonColor: '#c62828' });
       if (!c.isConfirmed) return;
