@@ -509,6 +509,9 @@
       title: '📖 พิมพ์แคตตาล็อกสแกน', width: 560,
       html: `<p class="small muted" style="text-align:left">วางไว้ที่โต๊ะขาย ให้กรรมการสแกน QR แทนการติดสติกเกอร์ที่ตัวสินค้า · QR เก็บแค่รหัสสินค้า เปลี่ยนราคาแล้วไม่ต้องพิมพ์ใหม่</p>
         <div style="text-align:left">${cats.map(c => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" class="ck" value="${esc(c)}" checked> ${CAT_ICON[c] || '🏷️'} ${esc(c)} <span class="small muted">(${active.filter(p => (p.category || 'ทั่วไป') === c).length} รายการ)</span></label>`).join('')}
+        <hr><label class="f" style="margin-top:0">ขนาด</label>
+        <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="radio" name="ckSize" value="big" checked> <b>ใหญ่ 4 สินค้า/หน้า</b> (แถวละ 1 สินค้า: รูป · ชื่อ · ราคา · QR) แนะนำ</label>
+        <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="radio" name="ckSize" value="small"> เล็ก ประหยัดกระดาษ (3 คอลัมน์ หลายสินค้า/หน้า)</label>
         <hr><label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckPhoto" checked> แสดงรูปสินค้า (ถ้ามี)</label>
         <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckPrice" checked> แสดงราคา</label>
         <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckBreak"> ขึ้นหน้าใหม่ทุกหมวด</label></div>`,
@@ -516,7 +519,7 @@
       preConfirm: () => {
         const sel = [...document.querySelectorAll('.ck:checked')].map(c => c.value);
         if (!sel.length) return Swal.showValidationMessage('เลือกอย่างน้อย 1 หมวด');
-        return { sel, photo: $('ckPhoto').checked, price: $('ckPrice').checked, brk: $('ckBreak').checked };
+        return { sel, photo: $('ckPhoto').checked, price: $('ckPrice').checked, brk: $('ckBreak').checked, size: document.querySelector('[name=ckSize]:checked').value };
       },
     });
     if (!isConfirmed) return;
@@ -529,6 +532,30 @@
     const now = new Date();
     const stamp = `พิมพ์เมื่อ ${thaiDate(now, { day: 'numeric', month: 'short', year: 'numeric' })} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} น.`;
     const title = `แคตตาล็อกสินค้าสำหรับสแกน · สหกรณ์${esc(S.settings.schoolName || '')}`;
+    if (value.size === 'big') {
+      // แบบใหญ่: 4 สินค้าต่อหน้า แถวละ 1 สินค้า [รูป | ชื่อ | ราคา | QR] QR อยู่ขวาสุด เว้นระยะห่างแถวชัดเจน กันสแกนผิด
+      const groups = value.sel.map(c => active.filter(p => (p.category || 'ทั่วไป') === c).sort((a, b) => a.name.localeCompare(b.name, 'th'))
+        .flatMap(p => [[p, false, c]].concat(p.packSize > 1 ? [[p, true, c]] : [])));
+      const flat = value.brk ? null : [].concat(...groups);
+      const chunks = [];
+      (flat ? [flat] : groups).forEach(g => { for (let i = 0; i < g.length; i += 4) chunks.push(g.slice(i, i + 4)); });
+      const row = ([p, pack, c]) => `<div class="bi">
+          <div class="bp">${value.photo && p.photo ? `<img src="${p.photo}">` : `<span>${CAT_ICON[c] || '🏷️'}</span>`}</div>
+          <div class="bn"><div class="bc">${CAT_ICON[c] || '🏷️'} ${esc(c)}</div><div class="nm">${esc(p.name)}</div>${pack ? `<div class="pk">ขายเป็น${esc(p.packName)} (${num(p.packSize)} ${esc(p.unit)})</div>` : ''}<div class="cd">รหัส ${esc(pack ? p.code + '.L' : p.code)}</div></div>
+          <div class="bpr">${value.price ? `<b>${pack ? fmt(p.packPrice) : fmt(p.price)}</b><span>บาท/${esc(pack ? p.packName : (p.unit || 'หน่วย'))}</span>` : ''}</div>
+          <div class="bq">${qrSvg(pack ? p.code + '.L' : p.code, 4)}<div>สแกนตรงนี้</div></div></div>`;
+      const pages = chunks.map((ch, i) => `<div class="pg${i ? ' brk' : ''}"><div class="hd"><b>${title}</b><span>หน้า ${i + 1}/${chunks.length} · ${stamp}</span></div>${ch.map(row).join('')}</div>`).join('');
+      return openPrint('แคตตาล็อกสินค้า', pages,
+        `.hd { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #6a1b9a; padding-bottom: 1.5mm; margin-bottom: 3mm; font-size: 12pt; }
+         .hd span { font-size: 8pt; color: #666; } .brk { break-before: page; page-break-before: always; }
+         .bi { display: grid; grid-template-columns: 52mm 1fr 34mm 56mm; align-items: center; gap: 4mm; height: 60mm; box-sizing: border-box; border: 1.5px solid #9e9e9e; border-radius: 3mm; padding: 3mm 4mm; margin-bottom: 4.5mm; break-inside: avoid; }
+         .bp { width: 52mm; height: 52mm; border-radius: 2mm; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #f6f0fa; }
+         .bp img { width: 100%; height: 100%; object-fit: cover; } .bp span { font-size: 30mm; line-height: 1; }
+         .bc { font-size: 10pt; color: #6a1b9a; } .nm { font-size: 22pt; font-weight: 700; line-height: 1.15; word-break: break-word; margin: 1mm 0; }
+         .pk { font-size: 12pt; } .cd { font-size: 9pt; color: #888; margin-top: 1mm; }
+         .bpr { text-align: center; color: #4a148c; } .bpr b { display: block; font-size: 30pt; line-height: 1; } .bpr span { font-size: 11pt; }
+         .bq { text-align: center; border-left: 2px dashed #bbb; padding-left: 4mm; } .bq svg { width: 48mm; height: 48mm; margin: 0 auto; } .bq div { font-size: 8pt; color: #888; }`);
+    }
     const body = value.sel.map((c, i) => {
       const items = active.filter(p => (p.category || 'ทั่วไป') === c).sort((a, b) => a.name.localeCompare(b.name, 'th'));
       const cells = items.map(p => cell(p, false) + (p.packSize > 1 ? cell(p, true) : '')).join('');
