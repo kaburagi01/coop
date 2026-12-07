@@ -700,6 +700,17 @@
     $('content').querySelectorAll('[data-e]').forEach(b => b.onclick = () => memberForm(S.members.find(m => m.id === b.dataset.e)));
   }
 
+  // เทียบชื่อแบบตัดคำนำหน้าและช่องว่าง: "ด.ช. สมชาย  ใจดี" = "เด็กชายสมชาย ใจดี"
+  const NAME_PREFIX = /^(เด็กชาย|เด็กหญิง|ด\.ช\.|ด\.ญ\.|ดช\.?|ดญ\.?|นาย|นางสาว|น\.ส\.|นส\.?|นาง|ครู|mr\.?|mrs\.?|miss|ms\.?)\s*/i;
+  const normName = n => String(n || '').trim().replace(NAME_PREFIX, '').replace(/\s+/g, '').toLowerCase();
+  const nextMemberId = () => {
+    const ids = S.members.map(x => String(x.id)).filter(x => /^\d+$/.test(x));
+    if (!ids.length) return '1';
+    const max = ids.reduce((a, x) => Math.max(a, Number(x)), 0), w = Math.max(...ids.map(x => x.length));
+    return String(max + 1).padStart(w, '0');
+  };
+  const memLine = x => `${esc(x.id)} ${esc(x.name)}${x.class ? ' · ' + esc(x.class) : ''} (${esc(x.status || 'ปกติ')})`;
+
   async function memberForm(m) {
     const isNew = !m;
     m = m || { status: 'ปกติ' };
@@ -709,9 +720,9 @@
       html: `<div class="formgrid">
         <div class="full" style="display:flex;gap:10px;align-items:center"><span id="mPrev">${m.photo ? `<img class="avatar" src="${m.photo}">` : '<div class="avatar">👤</div>'}</span>
           <label class="btn sm">📷 ถ่าย/เลือกรูป<input type="file" id="mPhoto" accept="image/*" capture="user" hidden></label><button type="button" class="btn sm red" id="mPhotoDel">ลบรูป</button></div>
-        <div><label class="f">เลขที่สมาชิก *</label><input type="text" id="mId" inputmode="numeric" value="${esc(m.id || '')}"></div>
+        <div><label class="f">เลขที่สมาชิก *</label><div style="display:flex;gap:6px"><input type="text" id="mId" inputmode="numeric" value="${esc(m.id || '')}">${isNew ? '<button type="button" class="btn sm" id="mNext" title="ใช้เลขที่ว่างถัดไป" style="white-space:nowrap">ถัดไป</button>' : ''}</div><div id="mIdWarn" class="small" style="color:#c62828"></div></div>
         <div><label class="f">ชั้น</label><input type="text" id="mClass" value="${esc(m.class || '')}" placeholder="ป.5"></div>
-        <div class="full"><label class="f">ชื่อ-สกุล *</label><input type="text" id="mName" value="${esc(m.name || '')}" placeholder="เด็กชาย..."></div>
+        <div class="full"><label class="f">ชื่อ-สกุล *</label><input type="text" id="mName" value="${esc(m.name || '')}" placeholder="เด็กชาย..."><div id="mNameWarn" class="small" style="color:#e65100"></div></div>
         <div><label class="f">เลขที่ในห้อง</label><input type="text" id="mNo" value="${esc(m.no || '')}"></div>
         <div><label class="f">สถานะ</label><select id="mStatus">${S.memberStatuses.map(s => `<option ${s === (m.status || 'ปกติ') ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
         <div class="full"><label class="f">หมายเหตุ</label><input type="text" id="mNote" value="${esc(m.note || '')}"></div>
@@ -720,14 +731,28 @@
       didOpen: () => {
         $('mPhoto').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { photo = await resizeImage(f, 160); $('mPrev').innerHTML = `<img class="avatar" src="${photo}">`; } catch (er) { alertErr(er); } };
         $('mPhotoDel').onclick = () => { photo = ''; $('mPrev').innerHTML = '<div class="avatar">👤</div>'; };
+        const chkId = () => { const v = $('mId').value.trim(), o = S.members.find(x => String(x.id) === v && x.id !== m.id); $('mIdWarn').innerHTML = o ? '❌ เลขที่นี้ใช้แล้ว: ' + memLine(o) : ''; };
+        const chkName = () => { const n = normName($('mName').value), d = n ? S.members.filter(x => x.id !== m.id && normName(x.name) === n) : []; $('mNameWarn').innerHTML = d.length ? '⚠️ มีชื่อนี้แล้ว: ' + d.map(memLine).join(', ') : ''; };
+        $('mId').oninput = chkId; $('mName').oninput = chkName;
+        if ($('mNext')) $('mNext').onclick = () => { $('mId').value = nextMemberId(); chkId(); };
+        if (isNew && !m.id) { $('mId').value = nextMemberId(); chkId(); }
       },
       preConfirm: () => {
         const id = $('mId').value.trim(), name = $('mName').value.trim();
         if (!id || !name) return Swal.showValidationMessage('กรอกเลขที่สมาชิกและชื่อ');
+        const usedBy = S.members.find(x => String(x.id) === id && x.id !== m.id);
+        if (usedBy) return Swal.showValidationMessage('เลขที่สมาชิก ' + id + ' ใช้แล้ว (' + usedBy.name + ') กด "ถัดไป" เพื่อใช้เลขที่ว่าง');
         return { originalId: m.id, id, name, class: $('mClass').value.trim(), no: $('mNo').value.trim(), status: $('mStatus').value, note: $('mNote').value.trim(), photo };
       },
     });
     if (!isConfirmed) return;
+    const dups = S.members.filter(x => x.id !== m.id && normName(x.name) === normName(value.name));
+    if (dups.length) {
+      const c = await Swal.fire({ icon: 'warning', title: 'ชื่อนี้มีอยู่แล้ว', html: `<div style="text-align:left">กำลังบันทึก: <b>${esc(value.id)} ${esc(value.name)}</b><br><br>ชื่อเดียวกันที่มีอยู่:<ul style="margin:6px 0;padding-left:20px">${dups.map(x => '<li>' + memLine(x) + '</li>').join('')}</ul>
+        <span class="small muted">ถ้าเป็นคนเดียวกัน ให้ยกเลิก (ไม่งั้นยอดซื้อ หุ้น เงินออมจะแยกเป็น 2 บัญชี) · ถ้าเป็นคนละคนที่ชื่อซ้ำกันจริง กดบันทึกต่อได้</span></div>`,
+        showCancelButton: true, confirmButtonText: 'คนละคน บันทึกต่อ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#e65100', reverseButtons: true });
+      if (!c.isConfirmed) return;
+    }
     await save('saveMember', { member: value }, 'บันทึกสมาชิกแล้ว');
     await reload(); members();
   }
@@ -746,19 +771,54 @@
     return rows;
   }
 
+  function importPlan(rows) {
+    const byId = {}, cnt = {}, P = { add: [], upd: [], same: [], dupName: [], dupId: [] };
+    S.members.forEach(x => { byId[String(x.id)] = x; });
+    rows.forEach(r => { cnt[r.id] = (cnt[r.id] || 0) + 1; });
+    const fileNames = {};
+    rows.forEach(r => { const n = normName(r.name); (fileNames[n] = fileNames[n] || []).push(r); });
+    rows.forEach(r => {
+      if (cnt[r.id] > 1) { if (!P.dupId.some(x => x.id === r.id)) P.dupId.push({ id: r.id, rows: rows.filter(x => x.id === r.id) }); return; }
+      const ex = byId[r.id];
+      if (ex) { (normName(ex.name) === normName(r.name) && (ex.class || '') === (r.class || '') ? P.same : P.upd).push({ r, ex, diff: normName(ex.name) !== normName(r.name) }); return; }
+      const others = S.members.filter(x => normName(x.name) === normName(r.name)).concat(fileNames[normName(r.name)].filter(x => x !== r).map(x => ({ id: x.id, name: x.name, class: x.class, status: 'ในไฟล์' })));
+      (others.length ? P.dupName : P.add).push({ r, others });
+    });
+    return P;
+  }
+
   async function importMembers() {
-    const { isConfirmed, value } = await Swal.fire({
+    const sec = (icon, title, color, items, fmt) => items.length ? `<div style="margin-top:8px"><b style="color:${color}">${icon} ${title} (${items.length})</b><ul style="margin:4px 0;padding-left:20px;max-height:150px;overflow:auto">${items.slice(0, 200).map(x => '<li>' + fmt(x) + '</li>').join('')}</ul></div>` : '';
+    const rl = r => `${esc(r.id)} ${esc(r.name)}${r.class ? ' · ' + esc(r.class) : ''}`;
+    const s1 = await Swal.fire({
       title: 'นำเข้ารายชื่อสมาชิก', width: 680,
-      html: `<p class="small" style="text-align:left">วางรายชื่อ 1 คนต่อบรรทัด ใช้ได้ 2 แบบ<br>• จาก Excel: <code>เลขที่สมาชิก [แท็บ] ชื่อ-สกุล [แท็บ] ชั้น [แท็บ] เลขที่</code><br>• จาก Word: <code>1043 เด็กชายธีรวัฒน์ ยานิตย์ (ป.5)</code><br>เลขที่สมาชิกที่มีอยู่แล้วจะถูกอัปเดตชื่อและชั้น</p>
+      html: `<p class="small" style="text-align:left">วางรายชื่อ 1 คนต่อบรรทัด ใช้ได้ 2 แบบ<br>• จาก Excel: <code>เลขที่สมาชิก [แท็บ] ชื่อ-สกุล [แท็บ] ชั้น [แท็บ] เลขที่</code><br>• จาก Word: <code>1043 เด็กชายธีรวัฒน์ ยานิตย์ (ป.5)</code><br>ขั้นถัดไประบบจะแสดงตัวอย่างให้ตรวจก่อนบันทึก</p>
         <textarea id="impText" rows="10" placeholder="1043\tเด็กชาย...\tป.5"></textarea><div id="impPrev" class="small muted" style="text-align:left;margin-top:6px"></div>`,
-      showCancelButton: true, confirmButtonText: 'นำเข้า', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#2e7d32',
+      showCancelButton: true, confirmButtonText: 'ตรวจรายชื่อ →', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#6a1b9a',
       didOpen: () => { $('impText').oninput = () => { const r = parseMembers($('impText').value); $('impPrev').innerHTML = `อ่านได้ ${r.length} คน` + (r[0] ? ` · ตัวอย่าง: ${esc(r[0].id)} / ${esc(r[0].name)} / ${esc(r[0].class)}` : ''); }; },
       preConfirm: () => { const r = parseMembers($('impText').value); if (!r.length) return Swal.showValidationMessage('ยังอ่านรายชื่อไม่ได้'); return r; },
     });
-    if (!isConfirmed) return;
-    const r = await save('importMembers', { rows: value });
+    if (!s1.isConfirmed) return;
+    const P = importPlan(s1.value);
+    const html = `<div style="text-align:left;font-size:14px">
+      ${P.dupId.length ? '<p style="color:#c62828;margin:0"><b>มีเลขที่สมาชิกซ้ำกันในไฟล์ ระบบจะไม่นำเข้าแถวเหล่านี้ ให้แก้ในไฟล์แล้วนำเข้าใหม่</b></p>' : ''}
+      ${sec('❌', 'เลขที่ซ้ำกันเองในไฟล์ (ข้าม)', '#c62828', P.dupId, x => x.rows.map(rl).join(' / '))}
+      ${sec('⚠️', 'ชื่อซ้ำกับคนที่มีอยู่แล้ว แต่เลขที่ใหม่', '#e65100', P.dupName, x => `${rl(x.r)} <span class="small muted">↔ ${x.others.map(memLine).join(', ')}</span>`)}
+      ${sec('✏️', 'จะแก้ข้อมูลคนเดิม (เลขที่ตรงกัน)', '#1565c0', P.upd, x => `${esc(x.r.id)}: ${esc(x.ex.name)} ${esc(x.ex.class || '')} → <b style="${x.diff ? 'color:#c62828' : ''}">${esc(x.r.name)} ${esc(x.r.class || '')}</b>${x.diff ? ' <span class="small" style="color:#c62828">(ชื่อต่างกัน ตรวจเลขที่ให้ดี)</span>' : ''}`)}
+      ${sec('🆕', 'เพิ่มใหม่', '#2e7d32', P.add, x => rl(x.r))}
+      ${P.same.length ? `<p class="small muted">ข้อมูลเหมือนเดิม ไม่เปลี่ยน ${P.same.length} คน</p>` : ''}
+      ${P.dupName.length ? '<label style="display:flex;gap:8px;margin-top:10px"><input type="checkbox" id="impDupOk"> นำเข้ากลุ่ม ⚠️ ชื่อซ้ำ ด้วย (ติ๊กเฉพาะเมื่อแน่ใจว่าเป็นคนละคน)</label>' : ''}</div>`;
+    const doable = P.add.length + P.upd.length + P.dupName.length;
+    if (!doable) return Swal.fire({ icon: 'info', title: 'ไม่มีรายการที่ต้องนำเข้า', html, confirmButtonColor: '#6a1b9a', width: 720 });
+    const s2 = await Swal.fire({ title: 'ตรวจก่อนนำเข้า', html, width: 720, showCancelButton: true, confirmButtonText: 'ยืนยันนำเข้า', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#2e7d32',
+      preConfirm: () => ({ dupOk: !!($('impDupOk') && $('impDupOk').checked) }) });
+    if (!s2.isConfirmed) return;
+    const rows = P.add.concat(P.upd).map(x => x.r).concat(s2.value.dupOk ? P.dupName.map(x => x.r) : []);
+    if (!rows.length) return toast('ไม่มีรายการที่เลือกนำเข้า', 'info');
+    const r = await save('importMembers', { rows });
     await reload(); members();
-    Swal.fire({ icon: 'success', title: 'นำเข้าแล้ว', text: `เพิ่มใหม่ ${r.added} คน · อัปเดต ${r.updated} คน`, confirmButtonColor: '#6a1b9a' });
+    const skipped = P.dupId.reduce((a, x) => a + x.rows.length, 0) + (s2.value.dupOk ? 0 : P.dupName.length);
+    Swal.fire({ icon: 'success', title: 'นำเข้าแล้ว', text: `เพิ่มใหม่ ${r.added} คน · อัปเดต ${r.updated} คน` + (skipped ? ` · ข้าม ${skipped} แถว` : ''), confirmButtonColor: '#6a1b9a' });
   }
 
   function printMembers(kind, list) {

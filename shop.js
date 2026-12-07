@@ -24,6 +24,8 @@
   window.addEventListener('online', () => { setStatus(); flush(); });
   window.addEventListener('offline', setStatus);
   setInterval(flush, 45000);
+  setInterval(() => { if (!queue.length) ping(); }, 60000);
+  setInterval(netNag, 30000);
 
 
   function start() {
@@ -39,6 +41,7 @@
       const t0 = Date.now();
       const r = await api('shopInit', { device: dev.token });
       skewMs = r.serverTime - (t0 + Date.now()) / 2;
+      netResult(true);
       delete r.ok;
       data = r;
       if (!LS.set('shop', data)) { const lite = Object.assign({}, data, { members: data.members.map(m => Object.assign({}, m, { photo: '' })) }); LS.set('shop', lite); }
@@ -50,6 +53,7 @@
       }
       route();
     } catch (e) {
+      if (e instanceof NetError) netResult(false);
       if (handleDeviceError(e)) return;
       if (!data) { $('loadingMsg').innerHTML = 'โหลดข้อมูลไม่ได้: ' + esc(e.message) + '<br><button class="btn" onclick="location.reload()">ลองใหม่</button>'; show('scrLoading'); }
     }
@@ -107,12 +111,48 @@
     if (!r.isConfirmed) { training = false; LS.set('training', false); tick(); toast('ปิดโหมดฝึกแล้ว บิลต่อจากนี้เข้าระบบจริง', 'success'); }
   }
 
+  /* ---------------- สถานะอินเทอร์เน็ต ----------------
+     navigator.onLine บอกแค่ว่าต่อ Wi-Fi อยู่ ไม่ได้บอกว่ามีเน็ตจริง จึงเช็กด้วยการติดต่อเซิร์ฟเวอร์จริง (ping) ทุก 1 นาที */
+  let netBad = false, badSince = 0, lastOk = 0, lastNag = 0, pinging = false;
+  function netResult(ok) {
+    const was = netBad;
+    if (ok) { lastOk = Date.now(); netBad = false; badSince = 0; }
+    else { if (!netBad) badSince = Date.now(); netBad = true; }
+    if (was && !netBad) toast(queue.length ? 'เน็ตกลับมาแล้ว กำลังส่งบิลที่ค้าง' : 'เน็ตกลับมาแล้ว ✅', 'success');
+    setStatus();
+  }
+  async function ping() {
+    if (pinging || !dev) return;
+    if (!navigator.onLine) return netResult(false);
+    pinging = true;
+    try { await Promise.race([api('ping'), new Promise((_, rj) => setTimeout(() => rj(new NetError('timeout')), 15000))]); netResult(true); }
+    catch (e) { netResult(!(e instanceof NetError)); }
+    finally { pinging = false; }
+  }
+  const mins = ms => Math.max(1, Math.round(ms / 60000));
   function setStatus() {
-    const el = $('status'), n = queue.length;
+    const el = $('status'), n = queue.length, bad = !navigator.onLine || netBad;
     el.className = 'pill';
-    if (!navigator.onLine) { el.textContent = 'ออฟไลน์' + (n ? ' · รอส่ง ' + n : ''); el.classList.add('warn'); }
-    else if (n) { el.textContent = 'รอส่ง ' + n; el.classList.add('warn'); }
-    else el.textContent = 'ออนไลน์';
+    if (bad) { el.textContent = '🔴 ไม่มีเน็ต' + (n ? ' · ค้าง ' + n : ''); el.classList.add('bad'); }
+    else if (n) { el.textContent = '🟡 กำลังส่ง ' + n; el.classList.add('warn'); }
+    else el.textContent = lastOk ? '🟢 ออนไลน์' : 'ออนไลน์';
+    el.title = lastOk ? 'ติดต่อเซิร์ฟเวอร์ได้ล่าสุด ' + new Date(lastOk).toLocaleTimeString('th-TH') : '';
+    const nb = $('netBanner');
+    if (nb) {
+      nb.classList.toggle('hidden', !bad);
+      if (bad) nb.innerHTML = `⚠️ ${navigator.onLine ? 'ต่อ Wi-Fi อยู่ แต่<b>ไม่มีอินเทอร์เน็ต</b>' : '<b>ไม่ได้ต่ออินเทอร์เน็ต</b>'}${badSince ? ' (' + mins(Date.now() - badSince) + ' นาที)' : ''}<br>
+        <small>ขายต่อได้ · บิลเก็บไว้ในเครื่องนี้ <b>${n} รายการ</b> จะส่งเองเมื่อเน็ตกลับมา · <b>ห้ามล้างข้อมูลเบราว์เซอร์ ห้ามสลับไปขายเครื่องอื่น</b></small>`;
+    }
+  }
+  // ไม่มีเน็ตนานเกิน 10 นาทีและมีบิลค้าง: เด้งเตือนทุก 15 นาที
+  async function netNag() {
+    const bad = !navigator.onLine || netBad;
+    if (!bad || !queue.length || !badSince || Date.now() - badSince < 10 * 60000 || Date.now() - lastNag < 15 * 60000 || Swal.isVisible()) return;
+    lastNag = Date.now();
+    const r = await Swal.fire({ icon: 'warning', title: 'ส่งข้อมูลไม่ได้ ' + mins(Date.now() - badSince) + ' นาทีแล้ว',
+      html: `มีบิลค้างในเครื่องนี้ <b>${queue.length} รายการ</b><br><br>• บิลยังไม่หาย ขายต่อได้<br>• ลองเปลี่ยน Wi-Fi หรือเปิดฮอตสปอตจากมือถือครู<br>• <b>แจ้งครู</b> และอย่าล้างข้อมูลเบราว์เซอร์`,
+      showCancelButton: true, confirmButtonText: '🔄 ลองส่งอีกครั้ง', cancelButtonText: 'รับทราบ', confirmButtonColor: '#2e7d32', allowOutsideClick: false });
+    if (r.isConfirmed) { await flush(); if (queue.length) toast('ยังส่งไม่ได้', 'warning'); }
   }
 
   /* ---------------- ลงทะเบียนเครื่อง ---------------- */
@@ -361,6 +401,7 @@
   }
   let flushing = false;
   async function flush() {
+    if (!navigator.onLine) netResult(false);
     if (flushing || !dev || !queue.length || !navigator.onLine) return setStatus();
     flushing = true;
     try {
@@ -374,8 +415,9 @@
         }
         try {
           await api(head.kind, Object.assign({ device: dev.token }, body));
+          netResult(true);
         } catch (e) {
-          if (e instanceof NetError) break;
+          if (e instanceof NetError) { netResult(false); break; }
           if (handleDeviceError(e)) break;
           const bad = LS.get('rejected', []); bad.push({ item: head, error: e.message, at: Date.now() }); LS.set('rejected', bad);
           Swal.fire({ icon: 'warning', title: 'มีรายการส่งไม่สำเร็จ', text: e.message + ' (เก็บไว้ในเครื่องแล้ว แจ้งครู)' });
@@ -401,7 +443,7 @@
         <select id="cSender">${sellers.map(s => `<option>${esc(s)}</option>`).join('')}</select>
         <label class="f">ผู้รับเงิน (เหรัญญิก)</label><input type="text" id="cTreas" value="${esc((day && day.treasurer) || '')}">
         <label style="display:flex;gap:8px;margin-top:10px;align-items:center"><input type="checkbox" id="cOk"> เหรัญญิกได้รับเงินแล้ว</label>
-        ${queue.length ? `<p class="small" style="color:#ef6c00">มี ${queue.length} รายการยังไม่ได้ส่ง ระบบจะส่งให้เมื่อมีเน็ต</p>` : ''}
+        ${queue.length ? `<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#ffebee;color:#b71c1c"><b>⚠️ มี ${queue.length} รายการยังไม่ได้ส่งเข้าระบบ</b><br><span class="small">ปิดร้านได้ แต่ห้ามล้างข้อมูลเบราว์เซอร์ และเปิดหน้านี้ไว้/เปิดอีกครั้งเมื่อมีเน็ต ระบบจะส่งเอง · แจ้งครูด้วย</span></div>` : ''}
       </div>`,
       showCancelButton: true, confirmButtonText: 'ปิดร้าน', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#2e7d32',
       didOpen: () => { $('cCash').oninput = () => { const v = num($('cCash').value) - total; $('cDiff').innerHTML = $('cCash').value === '' ? '' : (v === 0 ? '<span class="ok">ตรงกับยอดขาย</span>' : `<span class="bad">${v > 0 ? 'เงินเกิน' : 'เงินขาด'} ${baht(Math.abs(v))}</span>`); }; },
