@@ -960,10 +960,11 @@
         <button class="btn" id="mImp" ${ro()}>📋 นำเข้ารายชื่อ</button>
         <button class="btn blue" id="mBook">📒 พิมพ์สมุดภาพสมาชิก</button>
         <button class="btn blue" id="mCard">🪪 พิมพ์บัตร QR</button>
+        ${S.me.role === 'owner' && list.some(m => (m.status || 'ปกติ') !== 'ปกติ') ? '<button class="btn red" id="mPurge" title="แอดมินหลัก: ลบคนที่ย้ายออก/ลาออก/จบ ที่ติ๊กไว้">🗑️ ลบที่ติ๊ก (ย้าย/ลาออก/จบ)</button>' : ''}
         <span class="muted small">${list.length} คน</span>
       </div>
       <div class="tablebox"><table class="t"><tr><th></th><th>เลขที่สมาชิก</th><th>ชื่อ-สกุล</th><th>ชั้น</th><th>เลขที่</th><th>สถานะ</th><th></th></tr>
-      ${list.map(m => `<tr><td>${m.photo ? `<img class="thumb" src="${m.photo}">` : '<div class="thumb">👤</div>'}</td><td>${esc(m.id)}</td><td>${esc(m.name)}</td><td>${esc(m.class)}</td><td>${esc(m.no)}</td>
+      ${list.map(m => `<tr><td>${S.me.role === 'owner' && (m.status || 'ปกติ') !== 'ปกติ' ? `<input type="checkbox" data-pg="${esc(m.id)}" style="margin-right:6px">` : ''}${m.photo ? `<img class="thumb" src="${m.photo}">` : '<div class="thumb">👤</div>'}</td><td>${esc(m.id)}</td><td>${esc(m.name)}</td><td>${esc(m.class)}</td><td>${esc(m.no)}</td>
         <td>${(m.status || 'ปกติ') === 'ปกติ' ? '<span class="tag green">ปกติ</span>' : `<span class="tag">${esc(m.status)}</span>`}</td>
         <td class="nowrap"><button class="btn sm" data-e="${esc(m.id)}" ${ro()}>แก้ไข</button> ${can() ? `<button class="btn sm red" data-del="${esc(m.id)}" title="ลบจริง ได้เฉพาะคนที่ไม่มีประวัติเลย (พิมพ์ผิด/เพิ่มซ้ำ)">🗑️</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีสมาชิก</td></tr>'}</table></div>`;
     $('mq').oninput = e => { memFilter = e.target.value; const pos = e.target.selectionStart; members(); $('mq').focus(); $('mq').setSelectionRange(pos, pos); };
@@ -973,6 +974,20 @@
     $('mBook').onclick = () => printMembers('book', list);
     $('mCard').onclick = () => printMembers('card', list);
     $('content').querySelectorAll('[data-e]').forEach(b => b.onclick = () => memberForm(S.members.find(m => m.id === b.dataset.e)));
+    if ($('mPurge')) $('mPurge').onclick = async () => {
+      const ids = [...document.querySelectorAll('[data-pg]:checked')].map(x => x.dataset.pg);
+      if (!ids.length) return toast('ติ๊กเลือกคนที่จะลบก่อน (ติ๊กได้เฉพาะคนที่ย้าย/ลาออก/จบ)', 'warning');
+      let pv; try { busy('กำลังตรวจสอบ…'); pv = await call('purgeMembers', { ids, preview: true }); Swal.close(); } catch (e) { Swal.close(); return alertErr(e); }
+      const withBills = pv.list.filter(x => x.bills);
+      const c = await Swal.fire({ icon: 'warning', title: 'ลบสมาชิก ' + ids.length + ' คน?', width: 560,
+        html: `<div style="text-align:left"><ul style="padding-left:20px;margin:6px 0">${pv.list.map(x => `<li>${esc(x.id)} ${esc(x.name)} <span class="small muted">(${esc(x.status)}${x.bills ? ' · เคยซื้อจริง ' + x.bills + ' บิล' : ''})</span></li>`).join('')}</ul>
+          <span class="small">• หายจากหน้าครูและหน้าร้าน เอาออกจากเวร/เจ้าหน้าที่ให้ด้วย · เพิ่มเลขเดิมกลับมาใหม่ได้<br>• เก็บสำเนาไว้ในชีต "สมาชิกที่ลบแล้ว" (เผื่อตรวจย้อนหลัง)</span>
+          ${withBills.length ? `<div class="small" style="margin-top:8px;padding:6px 8px;background:#fff3e0;border-radius:6px">⚠️ บิลขายจริงของคนนี้ยังอยู่ในรายงาน ถ้าเพิ่มเลขเดิมกลับมา ยอดซื้อสะสมเก่าจะติดมาด้วย ถ้าเป็นบิลทดสอบ ให้ใช้เมนูล้างข้อมูลก่อนเปิดใช้จริง</div>` : ''}</div>`,
+        showCancelButton: true, confirmButtonText: '🗑️ ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828', reverseButtons: true });
+      if (!c.isConfirmed) return;
+      try { await save('purgeMembers', { ids }, 'ลบสมาชิกแล้ว'); } catch (e) { return; }
+      await reload(); members();
+    };
     $('content').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
       const m = S.members.find(x => x.id === b.dataset.del);
       const c = await Swal.fire({ icon: 'warning', title: 'ลบสมาชิกถาวร?', html: `<b>${esc(m.id)} ${esc(m.name)}</b><br><br><span class="small">ใช้สำหรับ<b>พิมพ์ผิด/เพิ่มซ้ำ</b>เท่านั้น · ลบได้เฉพาะคนที่ไม่เคยซื้อ ไม่มีหุ้น/เงินออม ไม่เคยเป็นเวร<br>ถ้าคนนี้ย้ายออกหรือจบ ให้กด "แก้ไข" แล้วเปลี่ยนสถานะแทน (ประวัติยังอยู่)</span>`,
@@ -1209,9 +1224,10 @@
       <div class="card"><h2>เครื่องหน้าร้าน</h2>
         <button class="btn purple" id="dvAdd" ${ro()}>+ ลงทะเบียนมือถือหน้าร้าน (สร้าง QR)</button>
         <button class="btn" id="dvSign">🖨️ พิมพ์ป้าย QR เข้าหน้าร้าน</button>
+        ${S.me.role === 'owner' && S.devices.some(d => d.active !== 'ใช่' || (d.expires && d.expires < ymd())) ? '<button class="btn red" id="dvPurgeAll">🗑️ ลบเครื่องที่ยกเลิก/หมดอายุทั้งหมด</button>' : ''}
         <table class="t" style="margin-top:10px"><tr><th>ชื่อเครื่อง</th><th>ลงทะเบียนเมื่อ</th><th>ใช้ล่าสุด</th><th>สถานะ</th><th></th></tr>
         ${S.devices.filter(d => !d.expires || d.expires >= ymd()).map(d => `<tr><td>${esc(d.name)}${d.expires ? '<br><span class="small muted">ชั่วคราว ใช้ได้ถึง ' + esc(String(d.expires).slice(0, 16)) + '</span>' : ''}</td><td>${esc(d.createdAt)}</td><td>${esc(d.lastSeen)}</td><td>${d.active === 'ใช่' ? '<span class="tag green">ใช้งาน</span>' : '<span class="tag red">ยกเลิกแล้ว</span>'}</td>
-          <td>${d.active === 'ใช่' && can() ? `<button class="btn sm red" data-rv="${esc(d.id)}">ยกเลิกเครื่อง</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีเครื่อง</td></tr>'}</table></div>
+          <td class="nowrap">${d.active === 'ใช่' && can() ? `<button class="btn sm red" data-rv="${esc(d.id)}">ยกเลิกเครื่อง</button> ` : ''}${S.me.role === 'owner' ? `<button class="btn sm" data-dvdel="${esc(d.id)}" title="ลบออกจากรายการ (แอดมินหลัก)">🗑️ ลบ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีเครื่อง</td></tr>'}</table></div>
       <div class="card"><h2>👁️ เมนูที่แสดง</h2>
         <p class="small muted">ปิดเมนูที่ยังไม่ใช้ เพื่อไม่ให้สับสน (ข้อมูลไม่หาย เปิดกลับมาได้ทุกเมื่อ) · ตอนนี้ระยะที่ 1 ยังไม่ใช้ หุ้น/เงินออม จึงซ่อนไว้</p>
         <div class="chips" id="hmList">${MENUS.map(([k, l]) => `<label class="chip" style="cursor:pointer"><input type="checkbox" data-hm="${k}" ${hidden().includes(k) ? '' : 'checked'} ${ro()}> ${l}</label>`).join('')}</div>
@@ -1239,6 +1255,16 @@
       await save('saveHiddenMenus', { list }, 'บันทึกแล้ว');
       await reload(); settings();
     };
+    const purgeDev = async (ids) => {
+      const names = S.devices.filter(d => ids.includes(d.id)).map(d => d.name + (d.active === 'ใช่' ? ' (ยังใช้งานอยู่ จะขายต่อไม่ได้ทันที)' : ''));
+      const c = await Swal.fire({ icon: 'warning', title: 'ลบเครื่อง ' + ids.length + ' เครื่อง?', html: `<div style="text-align:left"><ul style="padding-left:20px;margin:6px 0">${names.map(n => '<li>' + esc(n) + '</li>').join('')}</ul><span class="small muted">ลบออกจากรายการถาวร · บิลที่เคยขายจากเครื่องนี้ยังอยู่ครบ · ถ้าจะใช้เครื่องนี้อีกต้องลงทะเบียนใหม่</span></div>`,
+        showCancelButton: true, confirmButtonText: '🗑️ ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828', reverseButtons: true });
+      if (!c.isConfirmed) return;
+      try { await save('purgeDevices', { ids }, 'ลบเครื่องแล้ว'); } catch (e) { return; }
+      await reload(); settings();
+    };
+    $('content').querySelectorAll('[data-dvdel]').forEach(b => b.onclick = () => purgeDev([b.dataset.dvdel]));
+    if ($('dvPurgeAll')) $('dvPurgeAll').onclick = () => purgeDev(S.devices.filter(d => d.active !== 'ใช่' || (d.expires && d.expires < ymd())).map(d => d.id));
     $('content').querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => {
       const c = await Swal.fire({ icon: 'warning', title: 'ยกเลิกเครื่องนี้?', text: 'เครื่องนี้จะใช้ขายไม่ได้ทันที ต้องลงทะเบียนใหม่ถ้าจะใช้อีก', showCancelButton: true, confirmButtonText: 'ยกเลิกเครื่อง', cancelButtonText: 'ไม่', confirmButtonColor: '#c62828' });
       if (!c.isConfirmed) return;
