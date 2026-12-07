@@ -381,7 +381,26 @@
     scanEl = null;
     $('btnCam').textContent = '📷 เปิดกล้องสแกน';
   }
-  $('btnCam').onclick = () => (scanner && scanEl === 'reader' ? stopCam() : startCam('reader', addByCode));
+  // สแกน 1 ครั้ง = 1 ชนิด: สแกนติดแล้วปิดกล้องเอง ไม่ให้เผลอสแกนตัวอื่น
+  let scanLock = false;
+  function scanProduct() {
+    scanLock = false;
+    startCam('reader', text => {
+      if (scanLock) return;
+      const kind = codeKind(text);
+      if (kind === 'none' || kind === 'paused') return addByCode(text);   // ไม่พบ/พักขาย: กล้องเปิดค้างไว้ให้ลองใหม่
+      scanLock = true;
+      if (navigator.vibrate) try { navigator.vibrate(120); } catch (e) { /* ignore */ }
+      stopCam().then(() => addByCode(text));
+    });
+  }
+  function codeKind(text) {
+    const t = String(text).trim();
+    if (/^M:(.+)$/.test(t)) return 'member';
+    const hit = byKey.get(t.toUpperCase());
+    return !hit ? 'none' : hit.p.paused ? 'paused' : 'product';
+  }
+  $('btnCam').onclick = () => (scanner && scanEl === 'reader' ? stopCam() : scanProduct());
 
   /* ---------------- ตะกร้า ---------------- */
   function addByCode(text) {
@@ -398,13 +417,44 @@
     if (!hit) { beep(false); return Swal.fire({ toast: true, position: 'top', timer: 3000, showConfirmButton: false, icon: 'error', title: 'ไม่พบสินค้ารหัส ' + text }); }
     if (hit.p.paused) { beep(false); return Swal.fire({ toast: true, position: 'top', timer: 3500, showConfirmButton: false, icon: 'warning', title: hit.p.name + ' พักขายชั่วคราว (ของหมด)' }); }
     beep(true);
-    addItem(hit.p, hit.pack);
+    qtyDialog(hit.p, hit.pack);
   }
-  function addItem(p, pack) {
+  // หน้าต่างระบุจำนวน: ให้นักเรียนเห็นว่าสแกนถูกตัวไหม แล้วกำหนดจำนวน
+  async function qtyDialog(p, pack) {
+    const key = p.code + (pack ? '.L' : ''), inCart = (cart.find(c => c.key === key) || {}).qty || 0;
+    const price = pack ? num(p.packPrice) : num(p.price), unit = pack ? p.packName : p.unit;
+    let qty = 1;
+    const r = await Swal.fire({
+      title: esc(p.name) + (pack ? ' (' + esc(p.packName) + ')' : ''), focusConfirm: false, allowOutsideClick: false,
+      html: `${p.photo ? `<img src="${p.photo}" style="width:150px;height:150px;object-fit:cover;border-radius:12px;display:block;margin:0 auto 6px">` : '<div style="font-size:60px">🛒</div>'}
+        <div style="font-size:18px">${baht(price)} / ${esc(unit)}</div>
+        ${inCart ? `<div style="margin-top:6px;padding:6px;border-radius:8px;background:#fff3e0;color:#e65100"><b>มีในตะกร้าแล้ว ${inCart} ${esc(unit)}</b> · ใส่จำนวนที่จะ<b>เพิ่ม</b></div>` : ''}
+        <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin:12px 0 4px">
+          <button type="button" id="qMinus" class="btn" style="font-size:30px;width:64px;height:64px;padding:0">−</button>
+          <input type="number" id="qVal" value="1" min="1" inputmode="numeric" style="width:90px;font-size:30px;text-align:center;padding:6px">
+          <button type="button" id="qPlus" class="btn" style="font-size:30px;width:64px;height:64px;padding:0">+</button></div>
+        <div id="qSum" style="font-size:20px;font-weight:700;color:#2e7d32"></div>`,
+      showDenyButton: true, showCancelButton: true,
+      confirmButtonText: '✅ ใส่ตะกร้า', denyButtonText: '📷 ใส่ตะกร้า แล้วสแกนต่อ', cancelButtonText: 'ยกเลิก',
+      confirmButtonColor: '#2e7d32', denyButtonColor: '#6a1b9a',
+      didOpen: () => {
+        const v = $('qVal'), sum = () => { qty = Math.max(1, Math.floor(num(v.value)) || 1); $('qSum').textContent = p.name + ' × ' + qty + ' = ' + baht(qty * price); };
+        $('qMinus').onclick = () => { v.value = Math.max(1, (Math.floor(num(v.value)) || 1) - 1); sum(); };
+        $('qPlus').onclick = () => { v.value = (Math.floor(num(v.value)) || 0) + 1; sum(); };
+        v.oninput = sum; v.onfocus = () => v.select(); sum();
+      },
+    });
+    if (!r.isConfirmed && !r.isDenied) return;
+    addItem(p, pack, qty);
+    toast(p.name + ' × ' + qty + ' ใส่ตะกร้าแล้ว');
+    if (r.isDenied) scanProduct();
+  }
+  function addItem(p, pack, qty) {
+    qty = qty || 1;
     const key = p.code + (pack ? '.L' : '');
     const line = cart.find(c => c.key === key);
-    if (line) line.qty++;
-    else cart.push({ key, code: p.code, pack, qty: 1, price: pack ? p.packPrice : p.price, name: p.name, unit: pack ? p.packName : p.unit });
+    if (line) line.qty += qty;
+    else cart.push({ key, code: p.code, pack, qty, price: pack ? p.packPrice : p.price, name: p.name, unit: pack ? p.packName : p.unit });
     renderCart();
   }
   function cartTotal() { return cart.reduce((a, c) => a + c.qty * c.price, 0); }
@@ -446,7 +496,7 @@
           const q = $('sq').value.trim().toLowerCase();
           const list = items.filter(it => !q || it.p.name.toLowerCase().includes(q) || String(it.p.code).toLowerCase().includes(q) || String(it.p.barcode || '').includes(q)).slice(0, 80);
           $('sl').innerHTML = list.map(rowHtml).join('') || '<p class="muted">ไม่พบสินค้า</p>';
-          $('sl').querySelectorAll('.list-row').forEach(r => r.onclick = () => { addByCode(r.dataset.k); Swal.close(); });
+          $('sl').querySelectorAll('.list-row').forEach(r => r.onclick = () => { const k = r.dataset.k; Swal.close(); setTimeout(() => addByCode(k), 50); });
         };
         $('sq').oninput = draw; draw();
       },
