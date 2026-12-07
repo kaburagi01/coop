@@ -572,7 +572,11 @@
       <div class="card" style="margin-top:12px">
         <label class="f">หมายเหตุ (เช่น ซื้อจากร้านไหน เลขที่ใบเสร็จ)</label><input type="text" id="rNote">
         <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="rOpening"> เป็น<b>ยอดยกมา</b> (สินค้าที่มีอยู่แล้วตอนเริ่มใช้ระบบ ไม่ได้จ่ายเงินซื้อวันนี้)</label>
-        <button class="btn green block" id="rSave" style="margin-top:12px" ${recv.length ? '' : 'disabled'}>ตรวจสอบและบันทึก</button></div>`;
+        <button class="btn green block" id="rSave" style="margin-top:12px" ${recv.length ? '' : 'disabled'}>ตรวจสอบและบันทึก</button></div>
+      <div class="card"><div class="row wrap" style="align-items:center"><h2 class="grow" style="margin:0">📋 รายการรับเข้าล่าสุด</h2><button class="btn sm" id="rHist">โหลดรายการ</button></div>
+        <p class="small muted" style="margin:6px 0 0">กรอกจำนวนหรือต้นทุนผิด? กด ✏️ แก้ไข ระบบสร้างรายการหักล้างของเดิมและบันทึกตัวเลขที่ถูกต้องให้ (สต็อก ทุนเฉลี่ย และสมุดเงินสดปรับตาม ไม่เกิดขาดทุน) รายการเดิมยังอยู่เป็นหลักฐาน</p>
+        <div id="rHistBox"></div></div>`;
+    $('rHist').onclick = recvHistory;
     $('rAdd').onclick = () => {
       const code = codeFromPicker($('rp').value);
       const p = S.products.find(x => x.code === code);
@@ -585,6 +589,48 @@
     $('content').querySelectorAll('input[data-i]').forEach(inp => inp.onchange = () => { recv[inp.dataset.i][inp.dataset.k] = inp.value; receive(); });
     $('content').querySelectorAll('[data-x]').forEach(b => b.onclick = () => { recv.splice(b.dataset.x, 1); receive(); });
     $('rSave').onclick = confirmReceive;
+  }
+
+  async function recvHistory() {
+    $('rHistBox').innerHTML = '<p class="small muted">กำลังโหลด…</p>';
+    let r; try { r = await call('recentReceives', { limit: 60 }); } catch (e) { $('rHistBox').innerHTML = ''; return alertErr(e); }
+    const L = r.list;
+    $('rHistBox').innerHTML = L.length ? `<div class="tablebox" style="margin-top:8px"><table class="t"><tr><th>วันที่</th><th>สินค้า</th><th class="n">จำนวน</th><th class="n">ทุน/หน่วย</th><th class="n">รวม</th><th>หมายเหตุ</th><th></th></tr>
+      ${L.map((m, i) => `<tr${m.fixed ? ' style="opacity:.55"' : ''}><td class="nowrap">${esc(m.date)}<div class="small muted">${esc(String(m.time || '').slice(0, 5))}${m.type === 'ยกมา' ? ' · ยกมา' : ''}</div></td><td>${esc(m.name)}<div class="small muted">${esc(m.code)}</div></td>
+        <td class="n">${m.qty}</td><td class="n">${m.unitCost}</td><td class="n">${baht(m.total)}</td><td class="small">${esc(m.reason || '')}</td>
+        <td>${m.fixed ? '<span class="tag">แก้แล้ว</span>' : `<button class="btn sm" data-fx="${i}">✏️ แก้ไข</button>`}</td></tr>`).join('')}</table></div>` : '<p class="small muted">ยังไม่มีรายการรับเข้า</p>';
+    $('rHistBox').querySelectorAll('[data-fx]').forEach(b => b.onclick = () => fixReceive(L[b.dataset.fx]));
+  }
+
+  async function fixReceive(m) {
+    const p = S.products.find(x => x.code === m.code) || { unit: '', stock: 0 };
+    const { isConfirmed, value } = await Swal.fire({
+      title: '✏️ แก้ไขรายการรับเข้า', width: 560,
+      html: `<div style="text-align:left"><p style="margin-top:0"><b>${esc(m.name)}</b> · ${esc(m.date)} · ${esc(m.id)}<br><span class="small muted">บันทึกไว้: ${m.qty} ${esc(p.unit)} × ${m.unitCost} = ${baht(m.total)} · คงเหลือตอนนี้ ${num(p.stock)} ${esc(p.unit)}</span></p>
+        <div class="formgrid"><div><label class="f">จำนวนที่ถูกต้อง</label><input type="number" id="fxQ" min="0" step="any" value="${m.qty}"></div>
+        <div><label class="f">ต้นทุน/หน่วยที่ถูกต้อง</label><input type="number" id="fxC" min="0" step="any" value="${m.unitCost}"></div>
+        <div class="full"><label class="f">เหตุผล *</label><input type="text" id="fxR" value="กรอกจำนวนผิด"></div></div>
+        <div id="fxSum" class="small" style="margin-top:8px"></div>
+        <p class="small muted">ใส่จำนวน 0 = ยกเลิกรายการนี้ทั้งหมด (เช่น บันทึกซ้ำ)</p></div>`,
+      showCancelButton: true, confirmButtonText: 'บันทึกการแก้ไข', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#6a1b9a',
+      didOpen: () => {
+        const upd = () => { const q = num($('fxQ').value), c = num($('fxC').value), dq = q - m.qty, dm = q * c - m.total;
+          $('fxSum').innerHTML = `สต็อก ${dq >= 0 ? '+' : ''}${Math.round(dq * 100) / 100} ${esc(p.unit)} → คงเหลือ ${Math.round((num(p.stock) + dq) * 100) / 100} · ยอดซื้อในสมุดเงินสด ${dm >= 0 ? '+' : ''}${baht(dm)}` + (num(p.stock) + dq < 0 ? '<br><b style="color:#c62828">คงเหลือจะติดลบ แก้ไม่ได้</b>' : ''); };
+        $('fxQ').oninput = $('fxC').oninput = upd; upd();
+      },
+      preConfirm: () => {
+        const q = $('fxQ').value, c = $('fxC').value, rs = $('fxR').value.trim();
+        if (q === '' || num(q) < 0 || c === '' || num(c) < 0) return Swal.showValidationMessage('กรอกจำนวนและต้นทุนให้ถูกต้อง');
+        if (!rs) return Swal.showValidationMessage('ระบุเหตุผล');
+        if (num(q) === m.qty && num(c) === m.unitCost) return Swal.showValidationMessage('ตัวเลขเหมือนเดิม');
+        return { qty: num(q), unitCost: num(c), reason: rs };
+      },
+    });
+    if (!isConfirmed) return;
+    const r = await save('correctReceive', Object.assign({ id: m.id }, value));
+    await reload();
+    Swal.fire({ icon: 'success', title: 'แก้ไขแล้ว', html: `${esc(m.name)} คงเหลือ ${r.stock} ${esc(p.unit)} · ทุนเฉลี่ย ${r.avgCost}<br>ยอดซื้อปรับ ${r.diffMoney >= 0 ? '+' : ''}${baht(r.diffMoney)} (ลงสมุดเงินสดวันนี้)`, confirmButtonColor: '#6a1b9a' });
+    receive(); recvHistory();
   }
 
   async function confirmReceive() {
