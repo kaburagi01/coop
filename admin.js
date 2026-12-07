@@ -1294,8 +1294,8 @@
       <div class="card"><h2>รายการรับ–จ่ายอื่นล่าสุด</h2><div style="overflow:auto"><table class="t">
         <tr><th>วันที่</th><th>เลขที่</th><th>รายการ</th><th>รายละเอียด</th><th class="r">จำนวนเงิน</th><th>ผู้บันทึก</th><th></th></tr>
         ${BK.recent.map(t => `<tr class="${t.status ? 'muted' : ''}"><td class="nowrap">${thaiDate(t.date)} ${esc(String(t.time).slice(0, 5))}</td><td>${esc(t.id)}</td><td>${esc(t.kind)}${t.status ? ' <span class="tag red">ยกเลิก</span>' : ''}</td>
-          <td>${esc(t.note)}${t.voidReason ? `<br><span class="small">เหตุผลยกเลิก: ${esc(t.voidReason)}</span>` : ''}</td><td class="r">${m2(t.amount)}</td><td class="small">${esc(String(t.by).split('@')[0])}</td>
-          <td>${can() && !t.status ? `<button class="btn sm red" data-cv="${esc(t.id)}">ยกเลิก</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มี · รายการหุ้นและเงินออมดูได้ที่เมนู หุ้นและเงินออม</td></tr>'}
+          <td>${t.cat ? `<span class="small">${EXP_ICON[t.cat] || ''} ${esc(t.cat)}</span><br>` : ''}${esc(t.note)}${t.approver ? `<div class="small muted">อนุมัติ: ${esc(t.approver)}${t.payMode === 'เบิกคืนผู้สำรองจ่าย' ? ' · เบิกคืน ' + esc(t.advancer) : ''}${t.evidence ? ' · ' + esc(t.evidence) : ''}</div>` : ''}${t.voidReason ? `<br><span class="small">เหตุผลยกเลิก: ${esc(t.voidReason)}</span>` : ''}</td><td class="r">${m2(t.amount)}</td><td class="small">${esc(String(t.by).split('@')[0])}</td>
+          <td class="nowrap">${t.kind === 'จ่ายอื่นๆ' && !t.status ? `<button class="btn sm" data-pv="${esc(t.id)}" title="ใบสำคัญจ่าย + แบบแนบหลักฐาน">🖨️</button> ${can() ? `<button class="btn sm" data-at="${esc(t.id)}" title="แนบรูปหลักฐาน">📷${t.hasPhoto ? ' ' + t.hasPhoto : ''}</button>` : ''} ` : ''}${can() && !t.status ? `<button class="btn sm red" data-cv="${esc(t.id)}">ยกเลิก</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มี · รายการหุ้นและเงินออมดูได้ที่เมนู หุ้นและเงินออม</td></tr>'}
       </table></div><p class="small muted">ยอดขายและการรับสินค้าเข้าลงสมุดให้อัตโนมัติ ไม่ต้องบันทึกที่นี่</p></div>`;
     $('bkMonth').onchange = e => { bookMonth = e.target.value; bookTable(); };
     if ($('bkAdd')) $('bkAdd').onclick = bookAddTx;
@@ -1303,6 +1303,8 @@
     $('bkXls').onclick = bookExport;
     if ($('bkEdit')) $('bkEdit').onclick = bookEditPeriod;
     if ($('bkClose')) $('bkClose').onclick = bookClosePeriod;
+    $('content').querySelectorAll('[data-pv]').forEach(b => b.onclick = () => printVoucher(b.dataset.pv));
+    $('content').querySelectorAll('[data-at]').forEach(b => b.onclick = () => cashAttachDlg(b.dataset.at));
     $('content').querySelectorAll('[data-cv]').forEach(b => b.onclick = async () => {
       const { value: reason } = await Swal.fire({ icon: 'warning', title: 'ยกเลิกรายการ ' + b.dataset.cv, input: 'text', inputPlaceholder: 'เหตุผล เช่น บันทึกซ้ำ', showCancelButton: true, confirmButtonText: 'ยกเลิกรายการ', cancelButtonText: 'ปิด', confirmButtonColor: '#c62828', preConfirm: v => (String(v || '').trim() ? v : Swal.showValidationMessage('ต้องระบุเหตุผล')) });
       if (!reason) return;
@@ -1347,7 +1349,101 @@
       <tr><td>ยอดยกมา</td><td colspan="7"></td><td class="r b">${Number(R.openCash).toLocaleString('th-TH', { minimumFractionDigits: 2 })}</td></tr>
       ${R.days.map(x => row(thaiDate(x.date), x, x.cashBal)).join('') || '<tr><td colspan="9" class="muted">ไม่มีรายการในเดือนนี้</td></tr>'}
       ${row('รวมเดือนนี้', { c: R.totals }, R.closeCash, true)}</table>
-      <p class="small muted">เงินฝากธนาคารสิ้นเดือน ${baht(R.closeBank)}${R.interest ? ' · ดอกเบี้ยเดือนนี้ ' + baht(R.interest) : ''}</p>`;
+      <p class="small muted">เงินฝากธนาคารสิ้นเดือน ${baht(R.closeBank)}${R.interest ? ' · ดอกเบี้ยเดือนนี้ ' + baht(R.interest) : ''}</p>
+      ${R.expByCat && Object.keys(R.expByCat).length ? `<div style="margin-top:8px"><b>สรุปรายจ่ายอื่นเดือนนี้ตามหมวด</b><table class="t" style="max-width:480px;margin-top:4px">${Object.entries(R.expByCat).map(([k, v]) => `<tr><td>${EXP_ICON[k] || '📝'} ${esc(k)}</td><td class="r">${m2(v)}</td></tr>`).join('')}<tr class="b"><td>รวม</td><td class="r">${m2(Object.values(R.expByCat).reduce((a, b) => a + b, 0))}</td></tr></table></div>` : ''}`;
+  }
+
+  const EXP_ICON = { 'บำรุงรักษา/ปรับปรุงร้าน': '🔧', 'ค่าสาธารณูปโภค': '💡', 'วัสดุใช้ในร้าน': '📎', 'สวัสดิการเจ้าหน้าที่': '🍬', 'อื่นๆ': '📝' };
+  // ย่อรูปหลักฐาน (คงสัดส่วน) ให้เก็บในชีตได้ (< 44,000 ตัวอักษร)
+  function shrinkPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        let side = 900, out = '';
+        for (let k = 0; k < 6 && (!out || out.length > 44000); k++, side = Math.round(side * 0.8)) {
+          const sc = Math.min(1, side / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+          cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
+          const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+          for (let q = 0.6; q >= 0.3; q -= 0.1) { out = cv.toDataURL('image/jpeg', q); if (out.length <= 44000) break; }
+        }
+        out.length <= 44000 ? resolve(out) : reject(new Error('รูปใหญ่เกินไป'));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('เปิดรูปไม่ได้')); };
+      img.src = url;
+    });
+  }
+  const photoPick = (id, label) => `<div class="evph"><div id="${id}Prev" class="evprev">📷</div><label class="btn sm">${label}<input type="file" id="${id}" accept="image/*" hidden></label><button type="button" class="btn sm" id="${id}Del" hidden>ลบ</button></div>`;
+  function wirePhoto(id, store) {
+    $(id).onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try { store[id] = await shrinkPhoto(f); $(id + 'Prev').innerHTML = `<img src="${store[id]}">`; $(id + 'Del').hidden = false; } catch (er) { alertErr(er); }
+    };
+    $(id + 'Del').onclick = () => { store[id] = ''; $(id + 'Prev').innerHTML = '📷'; $(id + 'Del').hidden = true; };
+  }
+
+  async function cashAttachDlg(id) {
+    let t; try { t = (await call('cashDoc', { id })).tx; } catch (e) { return alertErr(e); }
+    const ph = { atP1: t.photo1 || '', atP2: t.photo2 || '' };
+    const r = await Swal.fire({ title: '📷 แนบหลักฐาน ' + id, width: 560,
+      html: `<div style="text-align:left"><p class="small" style="margin-top:0">${esc(t.note)} · ${m2(t.amount)} บาท</p>
+        <label class="f">หลักฐาน</label><input type="text" id="atEv" value="${esc(t.evidence || '')}" placeholder="เช่น บิลร้าน… เลขที่ …">
+        <label class="f">รูปหลักฐาน</label><div style="display:flex;gap:10px;flex-wrap:wrap">${photoPick('atP1', 'รูปที่ 1')}${photoPick('atP2', 'รูปที่ 2')}</div></div>`,
+      showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#2e7d32',
+      didOpen: () => { wirePhoto('atP1', ph); wirePhoto('atP2', ph);
+        ['atP1', 'atP2'].forEach(k => { if (ph[k]) { $(k + 'Prev').innerHTML = `<img src="${ph[k]}">`; $(k + 'Del').hidden = false; } }); },
+      preConfirm: () => ({ evidence: $('atEv').value.trim(), photo1: ph.atP1 || '', photo2: ph.atP2 || '' }) });
+    if (!r.isConfirmed) return;
+    try { await save('cashAttach', Object.assign({ id }, r.value), 'บันทึกหลักฐานแล้ว'); } catch (e) { return; }
+    book();
+  }
+
+  // ใบสำคัญจ่าย (หน้า 1) + แบบแนบหลักฐาน/ใบรับรองแทนใบเสร็จรับเงิน (หน้า 2)
+  async function printVoucher(id) {
+    let t; try { t = (await call('cashDoc', { id })).tx; } catch (e) { return alertErr(e); }
+    const st = S.settings, now = new Date(), amt = num(t.amount);
+    const org = esc(st.coopName || 'สหกรณ์โรงเรียน') + ' ' + esc(st.schoolName || '');
+    const stamp = `พิมพ์เมื่อ ${thaiDate(now, { day: 'numeric', month: 'short', year: 'numeric' })} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} น.`;
+    const reimb = t.payMode === 'เบิกคืนผู้สำรองจ่าย';
+    const sign = (role, name) => `<div class="sg"><div>ลงชื่อ ........................................ ${role}</div><div>( ${name ? esc(name) : '........................................'} )</div><div>วันที่ ......../......../........</div></div>`;
+    const photos = [t.photo1, t.photo2].filter(Boolean);
+    const box = (label, h) => `<div class="glue" style="height:${h}mm"><span>${label}</span></div>`;
+    const page1 = `<div class="vp"><div class="corner">${stamp}</div>
+      <div class="hd"><div class="t1">ใบสำคัญจ่าย</div><div>${org}</div><div class="small">${esc(st.coopAddress || '')}</div></div>
+      <div class="meta"><span>เลขที่ <b>${esc(t.id)}</b></span><span>วันที่ <b>${thaiDate(t.date, { day: 'numeric', month: 'long', year: 'numeric' })}</b></span></div>
+      <p>จ่ายให้ <b>${reimb ? esc(t.advancer) + ' (เบิกคืนเงินที่สำรองจ่าย)' : '..........................................................................................'}</b></p>
+      <table class="vt"><tr><th style="width:8%">ที่</th><th>รายการ</th><th style="width:26%">หมวด</th><th style="width:18%">จำนวนเงิน (บาท)</th></tr>
+        <tr><td class="c">1</td><td>${esc(t.note)}</td><td>${esc(t.cat || '')}</td><td class="r">${m2(amt)}</td></tr>
+        <tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr>
+        <tr><td colspan="3" class="r"><b>รวมเงิน</b> (${bahtText(amt)})</td><td class="r"><b>${m2(amt)}</b></td></tr></table>
+      <p>จ่ายจาก <b>เงินสดของสหกรณ์</b> · วิธีจ่าย <b>${esc(t.payMode || 'จ่ายร้านโดยตรง')}</b></p>
+      <p>หลักฐานประกอบ: ${esc(t.evidence || '') || '.......................................................................'} (แนบหน้าถัดไป)</p>
+      <div class="sgs">${sign('ผู้รับเงิน', reimb ? t.advancer : '')}${sign('ผู้จ่ายเงิน', '')}</div>
+      <div class="sgs">${sign('ผู้อนุมัติ', t.approver)}<div class="sg"></div></div>
+      <p class="small" style="margin-top:6mm">หมายเหตุ: ผู้บันทึกในระบบ ${esc(String(t.by || '').split('@')[0])} · ${esc(t.date)} ${esc(String(t.time || '').slice(0, 5))}</p></div>`;
+    const page2 = `<div class="vp brk"><div class="corner">${stamp}</div>
+      <div class="hd"><div class="t1" style="font-size:16pt">แบบแนบหลักฐานการจ่ายเงิน</div><div>ประกอบใบสำคัญจ่ายเลขที่ <b>${esc(t.id)}</b> · ${esc(t.note)} · ${m2(amt)} บาท</div></div>
+      <div class="sec">ส่วนที่ 1 ติดใบเสร็จรับเงิน / บิลเงินสด หรือภาพถ่ายสิ่งของที่ซื้อ</div>
+      ${photos.length ? `<div class="phs">${photos.map(p => `<img src="${p}">`).join('')}</div>${box('ติดใบเสร็จตัวจริงที่นี่ (ถ้ามี)', 40)}` : `<div class="two">${box('ติดใบเสร็จ / บิลเงินสด ที่นี่', 95)}${box('ติดภาพถ่ายสิ่งของที่ซื้อ ที่นี่', 95)}</div>`}
+      <div class="sec">ส่วนที่ 2 ใบรับรองแทนใบเสร็จรับเงิน (ใช้เมื่อไม่ได้รับใบเสร็จจากผู้ขาย) กรอกด้วยลายมือ</div>
+      <table class="vt hw"><tr><th style="width:18%">วัน เดือน ปี</th><th>รายละเอียดรายจ่าย</th><th style="width:18%">จำนวนเงิน (บาท)</th><th style="width:20%">หมายเหตุ</th></tr>
+        ${'<tr><td></td><td></td><td></td><td></td></tr>'.repeat(5)}
+        <tr><td colspan="2" class="r">รวมทั้งสิ้น (ตัวอักษร ........................................................)</td><td></td><td></td></tr></table>
+      <p class="cert">ข้าพเจ้า ............................................................ ตำแหน่ง ........................................ ขอรับรองว่า
+        รายจ่ายข้างต้นนี้ไม่อาจเรียกใบเสร็จรับเงินจากผู้รับได้ และข้าพเจ้าได้จ่ายไปเพื่อใช้ในกิจการของ${org}โดยแท้</p>
+      <div class="sgs">${sign('ผู้รับรอง', '')}${sign('ผู้อนุมัติ', t.approver)}</div></div>`;
+    const css = `.vp { position: relative; font-size: 14pt; line-height: 1.45; } .brk { break-before: page; page-break-before: always; }
+      .corner { position: absolute; right: 0; top: -2mm; font-size: 8pt; color: #777; }
+      .hd { text-align: center; margin-bottom: 4mm; } .hd .t1 { font-size: 20pt; font-weight: 700; } .small { font-size: 10pt; }
+      .meta { display: flex; justify-content: space-between; margin: 2mm 0 3mm; }
+      .vt { width: 100%; border-collapse: collapse; margin: 2mm 0 3mm; } .vt th, .vt td { border: 1px solid #333; padding: 2mm; height: 7mm; }
+      .vt.hw td { height: 10mm; } .r { text-align: right; } .c { text-align: center; }
+      .sgs { display: flex; gap: 10mm; margin-top: 8mm; } .sg { flex: 1; text-align: center; line-height: 1.9; font-size: 12.5pt; }
+      .sec { font-weight: 700; margin: 4mm 0 2mm; border-bottom: 1px solid #999; }
+      .glue { border: 1.5px dashed #777; display: flex; align-items: center; justify-content: center; color: #999; font-size: 12pt; flex: 1; margin-bottom: 2mm; }
+      .two { display: flex; gap: 4mm; } .phs { display: flex; gap: 4mm; justify-content: center; margin-bottom: 2mm; } .phs img { max-height: 85mm; max-width: 48%; object-fit: contain; border: 1px solid #ccc; }
+      .cert { text-indent: 12mm; margin-top: 4mm; }`;
+    R$().printDoc({ file: 'ใบสำคัญจ่าย_' + t.id, html: `<style>${css}</style>${page1}${page2}` });
   }
 
   const FIN_KIND = { 'รับค่าหุ้น': ['หุ้น', 'ซื้อหุ้น'], 'รับฝากเงินออม': ['เงินออม', 'ฝาก'], 'ถอนเงินออม': ['เงินออม', 'ถอน'], 'คืนค่าหุ้น': ['หุ้น', 'คืนหุ้น'] };
@@ -1359,7 +1455,8 @@
     ];
     const hint = { 'ดอกเบี้ยธนาคาร': 'เข้าบัญชีธนาคาร ไม่กระทบเงินสด', 'จ่ายอื่นๆ': 'เช่น ค่าหลอดไฟ แฟ้มเอกสาร (ระบุรายละเอียด)', 'ฝากธนาคาร': 'เงินสดลด เงินฝากเพิ่ม', 'ถอนเงินธนาคาร': 'เงินฝากลด เงินสดเพิ่ม' };
     const members = sortMembers(S.members.filter(m => (m.status || 'ปกติ') === 'ปกติ'));
-    let kind = '';
+    let kind = '', cat = '';
+    const ph = {};
     const r = await Swal.fire({
       title: 'บันทึกรับ–จ่ายอื่น', width: 620, focusConfirm: false,
       html: `<div style="text-align:left">${groups.map(([g, ks]) => `<div class="small muted" style="margin:8px 0 4px">${g}</div><div class="chips">${ks.map(k => `<button type="button" class="chip" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>`).join('')}
@@ -1367,13 +1464,27 @@
         <div id="btMemBox" hidden><label class="f">นักเรียน</label><input type="text" id="btMem" list="btMemList" placeholder="พิมพ์เลขที่หรือชื่อ"><datalist id="btMemList">${members.map(m => `<option value="${esc(m.id)} ${esc(m.name)}">`).join('')}</datalist></div>
         <label class="f" id="btAmtLbl">จำนวนเงิน (บาท)</label><input type="number" id="btAmt" min="0" step="any" inputmode="decimal">
         <div id="btCalc" class="small muted" style="min-height:16px"></div>
-        <label class="f">รายละเอียด</label><input type="text" id="btNote" placeholder="ไม่บังคับ (ยกเว้น จ่ายอื่นๆ)"></div>`,
+        <label class="f">รายละเอียด</label><input type="text" id="btNote" placeholder="ไม่บังคับ (ยกเว้น จ่ายอื่นๆ)">
+        <div id="btExp" hidden>
+          <label class="f">หมวดรายจ่าย *</label><div class="chips">${(BK.expenseCats || Object.keys(EXP_ICON)).map(c => `<button type="button" class="chip" data-cat="${esc(c)}">${EXP_ICON[c] || '📝'} ${esc(c)}</button>`).join('')}</div>
+          <label class="f">วิธีจ่าย (จ่ายจากเงินสดสหกรณ์)</label>
+          <div class="wradio" style="display:flex;gap:14px;flex-wrap:wrap"><label><input type="radio" name="btPay" value="จ่ายร้านโดยตรง" checked> จ่ายร้านโดยตรง</label><label><input type="radio" name="btPay" value="เบิกคืนผู้สำรองจ่าย"> เบิกคืนผู้สำรองจ่าย</label></div>
+          <div id="btAdvBox" hidden><label class="f">ผู้สำรองจ่าย (ผู้รับเงินคืน) *</label><input type="text" id="btAdv" placeholder="เช่น ครูสมศรี"></div>
+          <label class="f">ผู้อนุมัติ *</label><input type="text" id="btAppr" value="${esc(LS.get('lastApprover', '') || S.settings.teacherName || '')}" placeholder="ชื่อครูผู้อนุมัติ">
+          <label class="f">หลักฐาน</label><input type="text" id="btEvid" placeholder="เช่น บิลร้านเจริญพาณิชย์ เลขที่ 0123 / สลิปโอน / ไม่มีใบเสร็จ">
+          <label class="f">รูปหลักฐาน (ใบเสร็จ / ของที่ซื้อ) ไม่บังคับ แนบทีหลังได้</label>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">${photoPick('btP1', 'รูปที่ 1')}${photoPick('btP2', 'รูปที่ 2')}</div>
+        </div></div>`,
       showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก',
       didOpen: () => {
+        wirePhoto('btP1', ph); wirePhoto('btP2', ph);
+        document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; document.querySelectorAll('[data-cat]').forEach(x => x.classList.toggle('on', x === b)); });
+        document.querySelectorAll('[name=btPay]').forEach(r => r.onchange = () => { $('btAdvBox').hidden = document.querySelector('[name=btPay]:checked').value !== 'เบิกคืนผู้สำรองจ่าย'; });
         document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
           kind = b.dataset.k;
           document.querySelectorAll('[data-k]').forEach(x => x.classList.toggle('on', x === b));
           $('btMemBox').hidden = !FIN_KIND[kind];
+          $('btExp').hidden = kind !== 'จ่ายอื่นๆ';
           const isShare = FIN_KIND[kind] && FIN_KIND[kind][0] === 'หุ้น';
           $('btAmtLbl').textContent = isShare ? 'จำนวนหุ้น' : 'จำนวนเงิน (บาท)';
           $('btHint').textContent = hint[kind] || (isShare ? `หุ้นละ ${S.settings.sharePrice || '?'} บาท` : '');
@@ -1396,17 +1507,32 @@
         }
         const note = $('btNote').value.trim();
         if (kind === 'จ่ายอื่นๆ' && !note) return Swal.showValidationMessage('ระบุรายละเอียดของรายจ่าย');
-        return { v, memberId, note };
+        let exp = null;
+        if (kind === 'จ่ายอื่นๆ') {
+          if (!cat) return Swal.showValidationMessage('เลือกหมวดรายจ่าย');
+          const payMode = document.querySelector('[name=btPay]:checked').value, advancer = $('btAdv').value.trim(), approver = $('btAppr').value.trim();
+          if (payMode === 'เบิกคืนผู้สำรองจ่าย' && !advancer) return Swal.showValidationMessage('ระบุชื่อผู้สำรองจ่าย');
+          if (!approver) return Swal.showValidationMessage('ระบุผู้อนุมัติ');
+          exp = { cat, payMode, advancer, approver, evidence: $('btEvid').value.trim(), photo1: ph.btP1 || '', photo2: ph.btP2 || '' };
+        }
+        return { v, memberId, note, exp };
       },
     });
     if (!r.isConfirmed) return;
-    const { v, memberId, note } = r.value;
+    const { v, memberId, note, exp } = r.value;
     try {
       if (FIN_KIND[kind]) {
         const [account, type] = FIN_KIND[kind];
         const res = await save('finTx', { memberId, account, type, shares: account === 'หุ้น' ? v : 0, amount: account === 'หุ้น' ? 0 : v, note });
         await finReceiptAsk([res.tx]);
-      } else await save('cashTx', { kind, amount: v, note }, 'บันทึกแล้ว');
+      } else {
+        const res = await save('cashTx', Object.assign({ kind, amount: v, note }, exp || {}), 'บันทึกแล้ว');
+        if (exp) {
+          LS.set('lastApprover', exp.approver);
+          const c = await Swal.fire({ icon: 'success', title: 'บันทึกรายจ่าย ' + res.tx.id, html: 'พิมพ์ <b>ใบสำคัญจ่าย</b> พร้อมแบบแนบหลักฐาน เพื่อให้ผู้รับเงินเซ็นและแนบบิลเก็บเข้าแฟ้มเลยไหม?', showCancelButton: true, confirmButtonText: '🖨️ พิมพ์', cancelButtonText: 'ภายหลัง', confirmButtonColor: '#6a1b9a' });
+          if (c.isConfirmed) await printVoucher(res.tx.id);
+        }
+      }
     } catch (e) { return; }
     book();
   }
