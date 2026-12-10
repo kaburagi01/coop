@@ -14,7 +14,7 @@
   const money = v => (num(v) ? num(v).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
   const int = v => (num(v) ? num(v).toLocaleString('th-TH', { maximumFractionDigits: 2 }) : '');
   const splitBaht = v => { v = Math.round(num(v) * 100); if (!v) return ['', '']; return [Math.floor(v / 100).toLocaleString('th-TH'), String(v % 100).padStart(2, '0')]; };
-  const CS_ROWS = 32;
+  const CS_ROWS = 32, SUM_ROWS = 36;
   const chunk = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out.length ? out : [[]]; };
 
   const DOC_CSS = `
@@ -187,14 +187,14 @@
       rows.forEach(r => { (units[r.label] = units[r.label] || new Set()).add(r.unit); });
       rows = rows.map(r => Object.assign(r, { text: r.label + (units[r.label].size > 1 && r.unit ? '/' + r.unit : '') }));
       const total = rows.reduce((a, r) => a + r.amt, 0);
-      const pages = chunk(rows, 50);
-      const cell = (r, i) => (r ? `<td class="c">${i}</td><td>${esc(r.text)}</td><td class="n">${int(r.price)} บาท</td><td class="c">${int(r.qty)}</td><td class="n">${money(r.amt)}</td>` : `<td class="c">${i}</td><td></td><td></td><td></td><td></td>`);
+      const N = SUM_ROWS, pages = chunk(rows, N * 2);
+      const cell = (r, i, sep) => { const c0 = sep ? 'c sep' : 'c'; return r ? `<td class="${c0}">${i}</td><td class="it">${esc(r.text)}</td><td class="n">${int(r.price)} บาท</td><td class="c">${int(r.qty)}</td><td class="n">${money(r.amt)}</td>` : `<td class="${c0}">${i}</td><td></td><td></td><td></td><td></td>`; };
       const html = pages.map((pg, pi) => {
         let body = '';
-        for (let i = 0; i < 25; i++) body += `<tr>${cell(pg[i], pi * 50 + i + 1)}${cell(pg[i + 25], pi * 50 + i + 26).replace('<td', '<td class="sep"')}</tr>`;
+        for (let i = 0; i < N; i++) body += `<tr>${cell(pg[i], pi * N * 2 + i + 1)}${cell(pg[i + N], pi * N * 2 + i + N + 1, true)}</tr>`;
         const last = pi === pages.length - 1;
         return `<div class="page"><h1>ใบสรุปการขายสินค้า</h1><div class="c">${longDate(d)}</div><div class="c">สหกรณ์โรงเรียน${esc(String(st.schoolName || '').replace(/^โรงเรียน/, ''))}</div>
-          <table class="g"><tr><th>ลำดับ</th><th>รายการ</th><th>ราคาขาย</th><th>จำนวน</th><th>เป็นเงิน</th><th class="sep">ลำดับ</th><th>รายการ</th><th>ราคาขาย</th><th>จำนวน</th><th>เป็นเงิน</th></tr>${body}
+          <table class="g cs"><colgroup><col style="width:5%"><col style="width:23%"><col style="width:8%"><col style="width:6%"><col style="width:8%"><col style="width:5%"><col style="width:23%"><col style="width:8%"><col style="width:6%"><col style="width:8%"></colgroup><tr><th>ลำดับ</th><th>รายการ</th><th>ราคาขาย</th><th>จำนวน</th><th>เป็นเงิน</th><th class="sep">ลำดับ</th><th>รายการ</th><th>ราคาขาย</th><th>จำนวน</th><th>เป็นเงิน</th></tr>${body}
           ${last ? `<tr><td colspan="5" class="c b">รวมเป็นเงิน</td><td colspan="5" class="c b sep">${money(total)} บาท</td></tr>` : ''}</table>
           ${last ? sigBlock([[day.sender, 'ผู้ส่งเงิน (คณะกรรมการขายสินค้า)'], [day.teacher || st.teacherName, 'ครูผู้ดูแลสหกรณ์']]) : ''}</div>`;
       }).join('');
