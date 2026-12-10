@@ -27,15 +27,27 @@
     .doc table.g td.n { text-align: right; white-space: nowrap; }
     .doc table.g td.sep, .doc table.g th.sep { border-left: 3px double #000; }
     .doc table.g.cs th, .doc table.g.cs td { font-size: 13pt; height: 16pt; padding: 0 3pt; line-height: 1.05; }
+    .doc table.g.cs td.sm { font-size: 11pt; }
     .doc table.g.cs td.it { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
     .doc table.g.small th, .doc table.g.small td { font-size: 11pt; height: 15pt; padding: 0 2pt; }
-    .doc table.sig { width: 100%; margin-top: 22pt; border: 0; }
-    .doc table.sig td { border: 0; text-align: center; font-size: 15pt; padding: 0 6pt; vertical-align: top; }
+    .doc table.sig { width: 100%; margin-top: 14pt; border: 0; border-collapse: collapse; table-layout: fixed; }
+    .doc table.sig > tbody > tr > td, .doc table.sig > tr > td { border: 0; padding: 0 9pt; vertical-align: top; }
+    .doc table.sl { width: 100%; border-collapse: collapse; }
+    .doc table.sl td { border: 0; font-size: 14pt; padding: 0; white-space: nowrap; }
+    .doc table.sl td.k { width: 1%; padding: 0 3pt 0 0; vertical-align: bottom; }
+    .doc table.sl td.k2 { width: 1%; padding: 0 0 0 3pt; vertical-align: bottom; }
+    .doc table.sl td.d { border-bottom: 1px dotted #000; height: 28pt; vertical-align: bottom; text-align: center; }
+    .doc table.sl td.d.nm { height: 22pt; white-space: normal; font-size: 13pt; line-height: 1.1; }
+    .doc table.sl td.rl { text-align: center; padding-top: 3pt; }
     .doc .note { font-size: 12pt; color: #444; margin-top: 4pt; }
     .doc .page { page-break-after: always; margin-bottom: 18pt; }
     .doc .page:last-child { page-break-after: auto; }`;
 
-  const sigBlock = list => `<table class="sig"><tr>${list.map(([name, role]) => `<td>ลงชื่อ ................................<br>(${name ? esc(name) : '................................'})<br>${esc(role)}</td>`).join('')}</tr></table>`;
+  // ช่องลงชื่อ: เส้นยาวเต็มช่อง เซ็นชื่อ-นามสกุลได้ครบ (เส้นจุดเป็นเส้นขอบตาราง ใช้ได้ทั้งพิมพ์และ Word)
+  const sigBlock = list => `<table class="sig"><tr>${list.map(([name, role]) => `<td><table class="sl">
+    <tr><td class="k">ลงชื่อ</td><td class="d" colspan="2"></td></tr>
+    <tr><td class="k">(</td><td class="d nm">${name ? esc(name) : ''}</td><td class="k2">)</td></tr>
+    <tr><td colspan="3" class="rl">${esc(role)}</td></tr></table></td>`).join('')}</tr></table>`;
   const head = (st, title, sub) => `<div class="c">${esc(st.coopName || 'กลุ่มกิจกรรมสหกรณ์')}<br>โรงเรียน${esc(String(st.schoolName || '').replace(/^โรงเรียน/, ''))}</div><h1>${esc(title)}</h1>${sub ? `<div class="c">${sub}</div>` : ''}`;
 
   let S, call, state = { type: 'cashsale' };
@@ -151,12 +163,12 @@
       const st = R.settings, d = R.from;
       const day = R.days.find(x => x.date === d) || {};
       const lines = R.salesObj.slice().sort((a, b) => (a.time < b.time ? -1 : 1)).map(s => ({
-        id: s.custType === 'สมาชิก' ? s.memberId : s.custType === 'ทั่วไป' && s.memberName && s.memberName !== 'ทั่วไป' ? s.memberName : Coop.custLabel(s.custType), item: s.name + (s.unit ? ` (${s.unit})` : ''), qty: s.qty, amt: s.amount,
+        id: s.custType === 'สมาชิก' ? s.memberId : s.custType === 'ทั่วไป' && s.memberName && s.memberName !== 'ทั่วไป' ? s.memberName : ({ 'ครู': 'ครู', 'อาหารกลางวัน': 'อ.กลางวัน' }[s.custType] || Coop.custLabel(s.custType)), item: s.name + (s.unit ? ` (${s.unit})` : ''), qty: s.qty, amt: s.amount,
       }));
       const N = CS_ROWS;   // แถวต่อฝั่ง (2 ฝั่งต่อแผ่น) ให้เต็มหน้า A4 พอดี
       const pages = chunk(lines, N * 2);
       const total = lines.reduce((a, l) => a + num(l.amt), 0);
-      const cell = (l, sep) => { const c0 = sep ? 'c sep' : 'c'; if (!l) return `<td class="${c0}"></td><td></td><td></td><td></td><td></td>`; const [b, s] = splitBaht(l.amt); return `<td class="${c0}">${esc(l.id)}</td><td class="it">${esc(l.item)}</td><td class="c">${int(l.qty)}</td><td class="n">${b}</td><td class="c">${s}</td>`; };
+      const cell = (l, sep) => { const c0 = (sep ? 'c sep' : 'c') + ' it' + (l && !/^\d+$/.test(String(l.id)) ? ' sm' : ''); if (!l) return `<td class="${c0}"></td><td></td><td></td><td></td><td></td>`; const [b, s] = splitBaht(l.amt); return `<td class="${c0}">${esc(l.id)}</td><td class="it">${esc(l.item)}</td><td class="c">${int(l.qty)}</td><td class="n">${b}</td><td class="c">${s}</td>`; };
       const html = pages.map((pg, pi) => {
         let rows = '';
         for (let i = 0; i < N; i++) rows += `<tr>${cell(pg[i])}${cell(pg[i + N], true)}</tr>`;
@@ -164,7 +176,7 @@
         const last = pi === pages.length - 1;
         const [tb, ts] = splitBaht(last ? total : pageSum);
         return `<div class="page">${head(st, 'ใบขายสดประจำวัน')}<div class="r">${longDate(d)}${pages.length > 1 ? ` · แผ่นที่ ${pi + 1}/${pages.length}` : ''}</div>
-          <table class="g cs"><colgroup><col style="width:8%"><col style="width:26%"><col style="width:6%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:8%"><col style="width:26%"><col style="width:6%"><col style="width:6.5%"><col style="width:3.5%"></colgroup>
+          <table class="g cs"><colgroup><col style="width:9%"><col style="width:25%"><col style="width:6%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:9%"><col style="width:25%"><col style="width:6%"><col style="width:6.5%"><col style="width:3.5%"></colgroup>
           <tr><th rowspan="2">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2" style="font-size:11pt;white-space:nowrap">จำนวน</th><th colspan="2">จำนวนเงิน</th><th rowspan="2" class="sep">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2" style="font-size:11pt;white-space:nowrap">จำนวน</th><th colspan="2">จำนวนเงิน</th></tr>
           <tr><th>บาท</th><th>สต.</th><th>บาท</th><th>สต.</th></tr>${rows}
           <tr><td colspan="7" style="border:0"></td><td class="b c" style="white-space:nowrap">${last ? 'รวม' : 'รวมแผ่น'}</td><td class="n b">${tb}</td><td class="c b">${ts}</td></tr></table>
