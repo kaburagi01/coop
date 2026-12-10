@@ -14,6 +14,7 @@
   const money = v => (num(v) ? num(v).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
   const int = v => (num(v) ? num(v).toLocaleString('th-TH', { maximumFractionDigits: 2 }) : '');
   const splitBaht = v => { v = Math.round(num(v) * 100); if (!v) return ['', '']; return [Math.floor(v / 100).toLocaleString('th-TH'), String(v % 100).padStart(2, '0')]; };
+  const CS_ROWS = 32;
   const chunk = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out.length ? out : [[]]; };
 
   const DOC_CSS = `
@@ -25,6 +26,8 @@
     .doc table.g th { font-weight: bold; text-align: center; background: #f3eef8; }
     .doc table.g td.n { text-align: right; white-space: nowrap; }
     .doc table.g td.sep, .doc table.g th.sep { border-left: 3px double #000; }
+    .doc table.g.cs th, .doc table.g.cs td { font-size: 13pt; height: 16pt; padding: 0 3pt; line-height: 1.05; }
+    .doc table.g.cs td.it { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
     .doc table.g.small th, .doc table.g.small td { font-size: 11pt; height: 15pt; padding: 0 2pt; }
     .doc table.sig { width: 100%; margin-top: 22pt; border: 0; }
     .doc table.sig td { border: 0; text-align: center; font-size: 15pt; padding: 0 6pt; vertical-align: top; }
@@ -150,20 +153,21 @@
       const lines = R.salesObj.slice().sort((a, b) => (a.time < b.time ? -1 : 1)).map(s => ({
         id: s.custType === 'สมาชิก' ? s.memberId : s.custType === 'ทั่วไป' && s.memberName && s.memberName !== 'ทั่วไป' ? s.memberName : Coop.custLabel(s.custType), item: s.name + (s.unit ? ` (${s.unit})` : ''), qty: s.qty, amt: s.amount,
       }));
-      const pages = chunk(lines, 40);
+      const N = CS_ROWS;   // แถวต่อฝั่ง (2 ฝั่งต่อแผ่น) ให้เต็มหน้า A4 พอดี
+      const pages = chunk(lines, N * 2);
       const total = lines.reduce((a, l) => a + num(l.amt), 0);
-      const cell = l => { if (!l) return '<td></td><td></td><td></td><td></td><td></td>'; const [b, s] = splitBaht(l.amt); return `<td class="c">${esc(l.id)}</td><td>${esc(l.item)}</td><td class="c">${int(l.qty)}</td><td class="n">${b}</td><td class="c">${s}</td>`; };
+      const cell = (l, sep) => { const c0 = sep ? 'c sep' : 'c'; if (!l) return `<td class="${c0}"></td><td></td><td></td><td></td><td></td>`; const [b, s] = splitBaht(l.amt); return `<td class="${c0}">${esc(l.id)}</td><td class="it">${esc(l.item)}</td><td class="c">${int(l.qty)}</td><td class="n">${b}</td><td class="c">${s}</td>`; };
       const html = pages.map((pg, pi) => {
         let rows = '';
-        for (let i = 0; i < 20; i++) rows += `<tr>${cell(pg[i])}${cell(pg[i + 20]).replace('<td', '<td class="sep"')}</tr>`;
+        for (let i = 0; i < N; i++) rows += `<tr>${cell(pg[i])}${cell(pg[i + N], true)}</tr>`;
         const pageSum = pg.reduce((a, l) => a + num(l.amt), 0);
         const last = pi === pages.length - 1;
         const [tb, ts] = splitBaht(last ? total : pageSum);
         return `<div class="page">${head(st, 'ใบขายสดประจำวัน')}<div class="r">${longDate(d)}${pages.length > 1 ? ` · แผ่นที่ ${pi + 1}/${pages.length}` : ''}</div>
-          <table class="g"><colgroup><col style="width:9%"><col style="width:24%"><col style="width:7%"><col style="width:7%"><col style="width:3%"><col style="width:9%"><col style="width:24%"><col style="width:7%"><col style="width:7%"><col style="width:3%"></colgroup>
-          <tr><th rowspan="2">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2">จำนวน<br>หน่วย</th><th colspan="2">จำนวนเงิน</th><th rowspan="2" class="sep">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2">จำนวน<br>หน่วย</th><th colspan="2">จำนวนเงิน</th></tr>
+          <table class="g cs"><colgroup><col style="width:8%"><col style="width:27%"><col style="width:5%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:8%"><col style="width:27%"><col style="width:5%"><col style="width:6.5%"><col style="width:3.5%"></colgroup>
+          <tr><th rowspan="2">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2">จำ<br>นวน</th><th colspan="2">จำนวนเงิน</th><th rowspan="2" class="sep">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2">จำ<br>นวน</th><th colspan="2">จำนวนเงิน</th></tr>
           <tr><th>บาท</th><th>สต.</th><th>บาท</th><th>สต.</th></tr>${rows}
-          <tr><td colspan="7" style="border:0"></td><td class="b c">${last ? 'รวมเงิน' : 'รวมแผ่นนี้'}</td><td class="n b">${tb}</td><td class="c b">${ts}</td></tr></table>
+          <tr><td colspan="7" style="border:0"></td><td class="b c" style="white-space:nowrap">${last ? 'รวม' : 'รวมแผ่น'}</td><td class="n b">${tb}</td><td class="c b">${ts}</td></tr></table>
           ${last ? sigBlock([[day.treasurer, 'ผู้รับเงิน (เหรัญญิก)'], [day.sender, 'ผู้ส่งเงิน (กรรมการขายสินค้า)'], [day.teacher || st.teacherName, 'ครูผู้ดูแลสหกรณ์']]) : ''}</div>`;
       }).join('');
       return { title: 'ใบขายสดประจำวัน ' + shortDate(d), html, empty: !lines.length, file: 'ใบขายสด_' + d };
