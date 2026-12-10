@@ -43,6 +43,13 @@
     .doc .page { page-break-after: always; margin-bottom: 18pt; }
     .doc .page:last-child { page-break-after: auto; }`;
 
+  // เหรัญญิกมีคนเดียว: ถ้าวันนั้นไม่ได้ระบุ ใช้ชื่อจากตำแหน่งเหรัญญิกในหน้าเจ้าหน้าที่
+  const treasurerName = () => {
+    const o = ((S && S.officers) || []).find(x => /เหรัญญิก/.test(x.position || ''));
+    if (!o) return '';
+    const m = ((S && S.members) || []).find(x => String(x.id) === String(o.memberId));
+    return (m && m.name) || o.name || '';
+  };
   // ช่องลงชื่อ: เส้นยาวเต็มช่อง เซ็นชื่อ-นามสกุลได้ครบ (เส้นจุดเป็นเส้นขอบตาราง ใช้ได้ทั้งพิมพ์และ Word)
   const sigBlock = list => `<table class="sig"><tr>${list.map(([name, role]) => `<td><table class="sl">
     <tr><td class="k">ลงชื่อ</td><td class="d" colspan="2"></td></tr>
@@ -180,7 +187,7 @@
           <tr><th rowspan="2">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2" style="font-size:11pt;white-space:nowrap">จำนวน</th><th colspan="2">จำนวนเงิน</th><th rowspan="2" class="sep">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2" style="font-size:11pt;white-space:nowrap">จำนวน</th><th colspan="2">จำนวนเงิน</th></tr>
           <tr><th>บาท</th><th>สต.</th><th>บาท</th><th>สต.</th></tr>${rows}
           <tr><td colspan="7" style="border:0"></td><td class="b c" style="white-space:nowrap">${last ? 'รวม' : 'รวมแผ่น'}</td><td class="n b">${tb}</td><td class="c b">${ts}</td></tr></table>
-          ${last ? sigBlock([[day.treasurer, 'ผู้รับเงิน (เหรัญญิก)'], [day.sender, 'ผู้ส่งเงิน (กรรมการขายสินค้า)'], [day.teacher || st.teacherName, 'ครูผู้ดูแลสหกรณ์']]) : ''}</div>`;
+          ${last ? sigBlock([[day.treasurer || treasurerName(), 'ผู้รับเงิน (เหรัญญิก)'], [day.sender, 'ผู้ส่งเงิน (กรรมการขายสินค้า)'], [day.teacher || st.teacherName, 'ครูผู้ดูแลสหกรณ์']]) : ''}</div>`;
       }).join('');
       return { title: 'ใบขายสดประจำวัน ' + shortDate(d), html, empty: !lines.length, file: 'ใบขายสด_' + d };
     },
