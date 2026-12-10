@@ -164,8 +164,8 @@
         const last = pi === pages.length - 1;
         const [tb, ts] = splitBaht(last ? total : pageSum);
         return `<div class="page">${head(st, 'ใบขายสดประจำวัน')}<div class="r">${longDate(d)}${pages.length > 1 ? ` · แผ่นที่ ${pi + 1}/${pages.length}` : ''}</div>
-          <table class="g cs"><colgroup><col style="width:8%"><col style="width:27%"><col style="width:5%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:8%"><col style="width:27%"><col style="width:5%"><col style="width:6.5%"><col style="width:3.5%"></colgroup>
-          <tr><th rowspan="2">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2">จำ<br>นวน</th><th colspan="2">จำนวนเงิน</th><th rowspan="2" class="sep">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2">จำ<br>นวน</th><th colspan="2">จำนวนเงิน</th></tr>
+          <table class="g cs"><colgroup><col style="width:8%"><col style="width:26%"><col style="width:6%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:8%"><col style="width:26%"><col style="width:6%"><col style="width:6.5%"><col style="width:3.5%"></colgroup>
+          <tr><th rowspan="2">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2" style="font-size:11pt;white-space:nowrap">จำนวน</th><th colspan="2">จำนวนเงิน</th><th rowspan="2" class="sep">เลขที่<br>สมาชิก</th><th rowspan="2">รายการ</th><th rowspan="2" style="font-size:11pt;white-space:nowrap">จำนวน</th><th colspan="2">จำนวนเงิน</th></tr>
           <tr><th>บาท</th><th>สต.</th><th>บาท</th><th>สต.</th></tr>${rows}
           <tr><td colspan="7" style="border:0"></td><td class="b c" style="white-space:nowrap">${last ? 'รวม' : 'รวมแผ่น'}</td><td class="n b">${tb}</td><td class="c b">${ts}</td></tr></table>
           ${last ? sigBlock([[day.treasurer, 'ผู้รับเงิน (เหรัญญิก)'], [day.sender, 'ผู้ส่งเงิน (กรรมการขายสินค้า)'], [day.teacher || st.teacherName, 'ครูผู้ดูแลสหกรณ์']]) : ''}</div>`;
