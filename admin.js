@@ -1300,6 +1300,14 @@
         <table class="t" style="margin-top:10px"><tr><th>ชื่อเครื่อง</th><th>ลงทะเบียนเมื่อ</th><th>ใช้ล่าสุด</th><th>สถานะ</th><th></th></tr>
         ${S.devices.filter(d => !d.expires || d.expires >= ymd()).map(d => `<tr><td>${esc(d.name)}${d.expires ? '<br><span class="small muted">ชั่วคราว ใช้ได้ถึง ' + esc(String(d.expires).slice(0, 16)) + '</span>' : ''}</td><td>${esc(d.createdAt)}</td><td>${esc(d.lastSeen)}</td><td>${d.active === 'ใช่' ? '<span class="tag green">ใช้งาน</span>' : '<span class="tag red">ยกเลิกแล้ว</span>'}</td>
           <td class="nowrap">${d.active === 'ใช่' && can() ? `<button class="btn sm red" data-rv="${esc(d.id)}">ยกเลิกเครื่อง</button> ` : ''}${S.me.role === 'owner' ? `<button class="btn sm" data-dvdel="${esc(d.id)}" title="ลบออกจากรายการ (แอดมินหลัก)">🗑️ ลบ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีเครื่อง</td></tr>'}</table></div>
+      ${(() => { let b = null; try { b = JSON.parse(st.lastBackup || 'null'); } catch (e) { /* ignore */ }
+        const old = b && (Date.now() - new Date(String(b.at).replace(' ', 'T') + '+07:00').getTime()) > 8 * 864e5;
+        return `<div class="card"><h2>💾 สำรองข้อมูล</h2>
+        ${b ? `<p>สำรองล่าสุด: <b>${esc(String(b.at).slice(0, 16))}</b> (${esc(b.why || '')}) ${old ? '<span class="tag red">เกิน 1 สัปดาห์ ตรวจสอบระบบสำรอง</span>' : '<span class="tag green">ปกติ</span>'}<br>
+          <a href="${esc(b.folderUrl)}" target="_blank" rel="noopener">📁 เปิดโฟลเดอร์ "สำรองข้อมูลสหกรณ์" ใน Google Drive</a></p>`
+          : '<p class="muted">ยังไม่เคยสำรองข้อมูล</p>'}
+        <p class="small muted">ระบบสำรองทั้งไฟล์ทุกวันศุกร์ 18:00 น. เก็บไว้ 12 ชุดล่าสุด (ประมาณ 3 เดือน) · ถ้าข้อมูลเสีย ให้เปิดไฟล์สำรองชุดที่ต้องการแล้วแจ้งผู้ดูแลระบบ</p>
+        ${S.me.role === 'owner' ? '<button class="btn blue" id="bkNow">💾 สำรองตอนนี้</button>' : ''}</div>`; })()}
       <div class="card"><h2>↕️ ลำดับสินค้าแบบ "จัดเอง"</h2>
         <p class="small muted">ใช้ตอนพิมพ์แคตตาล็อก สติกเกอร์ QR และป้ายราคา เมื่อเลือก "เรียงจัดเอง" · สินค้าใหม่ที่ยังไม่ได้จัดจะต่อท้ายตามรหัส</p>
         <div class="tablebox" style="max-height:320px"><table class="t" id="poTable"></table></div>
@@ -1342,6 +1350,11 @@
       $('poReset').onclick = () => { ord = plist.slice().sort(natCode).map(p => p.code); dirty = true; draw(); };
       $('poSave').onclick = async () => { const r = await save('saveProdOrder', { list: ord }, 'บันทึกลำดับแล้ว'); S.settings.prodOrder = JSON.stringify(r.prodOrder); dirty = false; draw(); };
     }
+    if ($('bkNow')) $('bkNow').onclick = async () => {
+      busy('กำลังสำรองข้อมูล…');
+      try { const r = await call('backupNow'); Swal.close(); await Swal.fire({ icon: 'success', title: 'สำรองแล้ว', html: `${esc(r.name)}<br><a href="${esc(r.folderUrl)}" target="_blank" rel="noopener">เปิดโฟลเดอร์สำรอง</a>` }); await reload(); settings(); }
+      catch (e) { Swal.close(); alertErr(e); }
+    };
     $('hmSave').onclick = async () => {
       const list = [...document.querySelectorAll('[data-hm]')].filter(x => !x.checked).map(x => x.dataset.hm);
       await save('saveHiddenMenus', { list }, 'บันทึกแล้ว');
