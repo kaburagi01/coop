@@ -458,31 +458,101 @@
     w.document.close();
   }
 
-  async function pickProducts(title, withQty) {
+  // ---- ลำดับสินค้า: รหัส / ชื่อ / ราคา / จัดเอง (จัดเองจำไว้ในตั้งค่า) ----
+  const natCode = (a, b) => String(a.code).localeCompare(String(b.code), 'th', { numeric: true });
+  function prodOrder() { try { const a = JSON.parse((S.settings && S.settings.prodOrder) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  // ลำดับจัดเองฉบับเต็ม: ที่จัดไว้ก่อน แล้วต่อด้วยสินค้าที่ยังไม่ได้จัด (ตามรหัส)
+  function customOrder(list) {
+    const ord = prodOrder().filter(c => list.some(p => p.code === c));
+    return ord.concat(list.filter(p => !ord.includes(p.code)).sort(natCode).map(p => p.code));
+  }
+  function sortProducts(list, mode, order) {
+    const a = list.slice();
+    if (mode === 'name') return a.sort((x, y) => x.name.localeCompare(y.name, 'th') || natCode(x, y));
+    if (mode === 'price') return a.sort((x, y) => num(x.price) - num(y.price) || x.name.localeCompare(y.name, 'th'));
+    if (mode === 'custom') { const o = order || customOrder(list); return a.sort((x, y) => o.indexOf(x.code) - o.indexOf(y.code)); }
+    return a.sort(natCode);
+  }
+  const SORTS = [['code', 'ตามรหัส'], ['name', 'ตามชื่อ ก–ฮ'], ['price', 'ตามราคา'], ['custom', 'จัดเอง ↑↓']];
+  const PRINTED_COL = { cat: 'printedCat', qr: 'printedQR', shelf: 'printedShelf' };
+  const shortDate = d => d ? thaiDate(d, { day: 'numeric', month: 'short' }) : '';
+
+  // หน้าต่างเลือกสินค้าสำหรับพิมพ์: ค้นหา · หมวด · เฉพาะที่ยังไม่เคยพิมพ์ · เรียงลำดับ (จัดเองได้)
+  // opts: { qty: true = ระบุจำนวนดวง, kind: 'cat'|'qr'|'shelf', extraHtml, readExtra() }
+  async function pickProducts(title, opts) {
+    opts = typeof opts === 'object' ? opts : { qty: !!opts };
+    const withQty = !!opts.qty, col = PRINTED_COL[opts.kind];
     const list = S.products.filter(sellable);
+    const cats = [...new Set(list.map(p => p.category || 'ทั่วไป'))];
+    const rows = [];   // แถวที่เลือกได้ (สติกเกอร์แยกหน่วยใหญ่เป็นอีกแถว)
+    list.forEach(p => { rows.push({ key: p.code, p, pack: false }); if (withQty && p.packSize > 1) rows.push({ key: p.code + '.L', p, pack: true }); });
+    const sel = new Set(), qty = {};
+    rows.forEach(r => { qty[r.key] = r.pack ? 5 : Math.max(1, Math.min(60, num(r.p.stock) || 1)); });
+    let q = '', cat = '', mode = LS.get('pickSort', 'code'), order = customOrder(list), orderChanged = false;
+    if (!SORTS.some(x => x[0] === mode)) mode = 'code';
+    const visible = () => sortProducts(list, mode, order).filter(p => (!cat || (p.category || 'ทั่วไป') === cat) && (!q || (p.name + ' ' + p.code).toLowerCase().includes(q.toLowerCase())));
+    const render = () => {
+      const vis = visible(), canMove = mode === 'custom';
+      $('pkBody').innerHTML = vis.map((p, i) => rows.filter(r => r.p === p).map(r => {
+        const pr = col && !r.pack ? (p[col] ? `<span class="tag">พิมพ์ล่าสุด ${esc(shortDate(p[col]))}</span>` : '<span class="tag green">🆕 ยังไม่เคยพิมพ์</span>') : '';
+        return `<tr><td><input type="checkbox" class="pk" data-k="${esc(r.key)}" ${sel.has(r.key) ? 'checked' : ''}></td>
+          <td style="text-align:left">${esc(p.name)}${r.pack ? ' (' + esc(p.packName) + ')' : ''} <span class="small muted">${esc(r.key)} · ${num(r.pack ? p.packPrice : p.price)} บาท</span> ${pr}</td>
+          ${withQty ? `<td class="n"><input type="number" class="pq" data-k="${esc(r.key)}" min="1" value="${qty[r.key]}" style="width:70px"></td>` : ''}
+          ${canMove ? `<td class="nowrap">${r.pack ? '' : `<button type="button" class="btn sm" data-up="${esc(p.code)}" ${i ? '' : 'disabled'}>↑</button><button type="button" class="btn sm" data-dn="${esc(p.code)}" ${i < vis.length - 1 ? '' : 'disabled'}>↓</button>`}</td>` : ''}</tr>`;
+      }).join('')).join('') || `<tr><td colspan="4" class="muted">ไม่พบสินค้า</td></tr>`;
+      $('pkHead').innerHTML = `<th></th><th>สินค้า</th>${withQty ? '<th class="n">จำนวนดวง</th>' : ''}${canMove ? '<th>เลื่อน</th>' : ''}`;
+      $('pkCount').textContent = 'เลือกแล้ว ' + sel.size + ' รายการ';
+      $('pkHint').hidden = !canMove;
+      document.querySelectorAll('#pkBody .pk').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.k) : sel.delete(c.dataset.k); $('pkCount').textContent = 'เลือกแล้ว ' + sel.size + ' รายการ'; });
+      document.querySelectorAll('#pkBody .pq').forEach(c => c.oninput = () => { qty[c.dataset.k] = Math.max(1, Math.min(500, num(c.value) || 1)); });
+      const move = (code, d) => {   // เลื่อนข้ามสินค้าที่เห็นอยู่ตัวถัดไป
+        const vc = vis.map(p => p.code), i = vc.indexOf(code), t = vc[i + d];
+        if (t === undefined) return;
+        order.splice(order.indexOf(code), 1);
+        order.splice(order.indexOf(t) + (d > 0 ? 1 : 0), 0, code);
+        orderChanged = true; render();
+      };
+      document.querySelectorAll('#pkBody [data-up]').forEach(b => b.onclick = () => move(b.dataset.up, -1));
+      document.querySelectorAll('#pkBody [data-dn]').forEach(b => b.onclick = () => move(b.dataset.dn, 1));
+    };
     const { isConfirmed, value } = await Swal.fire({
-      title, width: 640,
-      html: `<div class="toolbar"><button type="button" class="btn sm" id="selAll">เลือกทั้งหมด</button><button type="button" class="btn sm" id="selNone">ไม่เลือก</button></div>
-        <div class="tablebox" style="max-height:55vh"><table class="t"><tr><th></th><th>สินค้า</th>${withQty ? '<th class="n">จำนวนดวง</th>' : ''}</tr>
-        ${list.map(p => `<tr><td><input type="checkbox" class="pk" value="${esc(p.code)}"></td><td>${esc(p.name)} <span class="small muted">${esc(p.code)}</span></td>
-          ${withQty ? `<td class="n"><input type="number" class="pq" data-c="${esc(p.code)}" min="1" value="${Math.max(1, Math.min(60, num(p.stock) || 1))}" style="width:80px"></td>` : ''}</tr>
-          ${withQty && p.packSize > 1 ? `<tr><td><input type="checkbox" class="pk" value="${esc(p.code)}.L"></td><td>${esc(p.name)} (${esc(p.packName)})</td><td class="n"><input type="number" class="pq" data-c="${esc(p.code)}.L" min="1" value="5" style="width:80px"></td></tr>` : ''}`).join('')}
-        </table></div>`,
-      showCancelButton: true, confirmButtonText: 'พิมพ์', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#1565c0',
+      title, width: 720, focusConfirm: false,
+      html: `<div style="text-align:left">
+        <div class="row wrap" style="gap:6px;margin-bottom:6px"><input type="text" id="pkQ" placeholder="🔍 ค้นหาชื่อ/รหัส" style="flex:1;min-width:160px">
+          <select id="pkSort" style="width:auto">${SORTS.map(([k, l]) => `<option value="${k}" ${k === mode ? 'selected' : ''}>เรียง${l}</option>`).join('')}</select></div>
+        <div class="chips" style="margin-bottom:6px"><button type="button" class="chip on" data-pkc="">ทั้งหมด (${list.length})</button>${cats.map(c => `<button type="button" class="chip" data-pkc="${esc(c)}">${CAT_ICON[c] || '🏷️'} ${esc(c)} (${list.filter(p => (p.category || 'ทั่วไป') === c).length})</button>`).join('')}</div>
+        <div class="toolbar" style="margin-bottom:6px"><button type="button" class="btn sm" id="selAll">✅ เลือกที่เห็นทั้งหมด</button><button type="button" class="btn sm" id="selNone">⬜ ไม่เลือกเลย</button>
+          ${col ? '<button type="button" class="btn sm green" id="selNew">🆕 เลือกเฉพาะที่ยังไม่เคยพิมพ์</button>' : ''}<span class="small muted" id="pkCount"></span></div>
+        <p class="small muted" id="pkHint" hidden style="margin:0 0 4px">กด ↑ ↓ เพื่อจัดลำดับ · ลำดับนี้จะถูกจำไว้ใช้ครั้งต่อไป (แก้ได้ในหน้าตั้งค่า)</p>
+        <div class="tablebox" style="max-height:46vh"><table class="t"><thead><tr id="pkHead"></tr></thead><tbody id="pkBody"></tbody></table></div>
+        ${opts.extraHtml || ''}</div>`,
+      showCancelButton: true, confirmButtonText: '🖨️ พิมพ์', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#1565c0',
       didOpen: () => {
-        $('selAll').onclick = () => document.querySelectorAll('.pk').forEach(c => { c.checked = true; });
-        $('selNone').onclick = () => document.querySelectorAll('.pk').forEach(c => { c.checked = false; });
+        render();
+        $('pkQ').oninput = () => { q = $('pkQ').value.trim(); render(); };
+        $('pkSort').onchange = () => { mode = $('pkSort').value; LS.set('pickSort', mode); render(); };
+        document.querySelectorAll('[data-pkc]').forEach(b => b.onclick = () => { cat = b.dataset.pkc; document.querySelectorAll('[data-pkc]').forEach(x => x.classList.toggle('on', x === b)); render(); });
+        $('selAll').onclick = () => { visible().forEach(p => rows.filter(r => r.p === p).forEach(r => sel.add(r.key))); render(); };
+        $('selNone').onclick = () => { sel.clear(); render(); };
+        if ($('selNew')) $('selNew').onclick = () => { sel.clear(); rows.forEach(r => { if (!r.p[col]) sel.add(r.key); }); render(); toast(sel.size ? 'เลือกสินค้าที่ยังไม่เคยพิมพ์ ' + sel.size + ' รายการ (ติ๊กเพิ่มตัวเก่าได้)' : 'พิมพ์ครบทุกรายการแล้ว', sel.size ? 'success' : 'info'); };
       },
       preConfirm: () => {
-        const picked = [...document.querySelectorAll('.pk:checked')].map(c => {
-          const q = document.querySelector(`.pq[data-c="${CSS.escape(c.value)}"]`);
-          return { key: c.value, qty: q ? Math.max(1, Math.min(500, num(q.value))) : 1 };
-        });
-        if (!picked.length) return Swal.showValidationMessage('เลือกสินค้าอย่างน้อย 1 รายการ');
-        return picked;
+        if (!sel.size) return Swal.showValidationMessage('เลือกสินค้าอย่างน้อย 1 รายการ');
+        const sorted = sortProducts(list, mode, order);
+        const picked = [];
+        sorted.forEach(p => rows.filter(r => r.p === p && sel.has(r.key)).forEach(r => picked.push({ key: r.key, qty: withQty ? qty[r.key] : 1, p })));
+        return { picked, extra: opts.readExtra ? opts.readExtra() : null };
       },
     });
-    return isConfirmed ? value : null;
+    if (!isConfirmed) return null;
+    if (orderChanged) call('saveProdOrder', { list: order }).then(r => { S.settings.prodOrder = JSON.stringify(r.prodOrder); }).catch(() => toast('บันทึกลำดับไม่สำเร็จ', 'warning'));
+    return value;
+  }
+  // จำวันที่พิมพ์ (ไม่ต้องรอ ไม่กวนผู้ใช้)
+  function markPrinted(kind, picked) {
+    const codes = [...new Set(picked.map(x => x.p.code))], col = PRINTED_COL[kind], d = ymd();
+    S.products.forEach(p => { if (codes.includes(p.code)) p[col] = d; });
+    call('markPrinted', { kind, codes }).catch(() => {});
   }
 
   async function transferDlg(src) {
@@ -583,12 +653,13 @@
   }
 
   async function printQR() {
-    const picked = await pickProducts('พิมพ์สติกเกอร์ QR สินค้า', true);
-    if (!picked) return;
+    const r = await pickProducts('พิมพ์สติกเกอร์ QR สินค้า', { qty: true, kind: 'qr' });
+    if (!r) return;
+    const picked = r.picked;
+    markPrinted('qr', picked);
     let html = '';
-    picked.forEach(({ key, qty }) => {
+    picked.forEach(({ key, qty, p }) => {
       const pack = key.endsWith('.L');
-      const p = S.products.find(x => x.code === key.replace(/\.L$/, ''));
       const svg = qrSvg(key, 3);
       for (let i = 0; i < qty; i++) html += `<div class="lb"><div class="q">${svg}</div><div class="n">${esc(p.name)}${pack ? ' (' + esc(p.packName) + ')' : ''}</div><div class="c">${esc(key)}</div></div>`;
     });
@@ -598,10 +669,11 @@
   }
 
   async function printShelf() {
-    const picked = await pickProducts('พิมพ์ป้ายราคาชั้นวาง', false);
-    if (!picked) return;
-    const html = picked.map(({ key }) => {
-      const p = S.products.find(x => x.code === key);
+    const r = await pickProducts('พิมพ์ป้ายราคาชั้นวาง', { kind: 'shelf' });
+    if (!r) return;
+    const picked = r.picked;
+    markPrinted('shelf', picked);
+    const html = picked.map(({ p }) => {
       return `<div class="tag"><div class="q">${qrSvg(p.code, 3)}</div><div class="n">${esc(p.name)}</div><div class="pr">${num(p.price).toLocaleString('th-TH')} <small>บาท/${esc(p.unit)}</small></div>
         ${p.packSize > 1 ? `<div class="pk">${esc(p.packName)}ละ ${num(p.packPrice).toLocaleString('th-TH')} บาท</div>` : ''}</div>`;
     }).join('');
@@ -702,29 +774,31 @@
   }
 
   async function printCatalog() {
-    const active = S.products.filter(sellable);
-    if (!active.length) return toast('ยังไม่มีสินค้าที่ขายอยู่', 'warning');
-    const cats = [...new Set(active.map(p => p.category || 'ทั่วไป'))];
-    const order = c => { const i = CAT_MAIN.findIndex(x => x[0] === c); return i < 0 ? 99 : i; };
-    cats.sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'th'));
-    const { isConfirmed, value } = await Swal.fire({
-      title: '📖 พิมพ์แคตตาล็อกสแกน', width: 560,
-      html: `<p class="small muted" style="text-align:left">วางไว้ที่โต๊ะขาย ให้กรรมการสแกน QR แทนการติดสติกเกอร์ที่ตัวสินค้า · QR เก็บแค่รหัสสินค้า เปลี่ยนราคาแล้วไม่ต้องพิมพ์ใหม่</p>
-        <div style="text-align:left">${cats.map(c => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" class="ck" value="${esc(c)}" checked> ${CAT_ICON[c] || '🏷️'} ${esc(c)} <span class="small muted">(${active.filter(p => (p.category || 'ทั่วไป') === c).length} รายการ)</span></label>`).join('')}
-        <hr><label class="f" style="margin-top:0">ขนาด</label>
-        <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="radio" name="ckSize" value="big" checked> <b>ใหญ่ 4 สินค้า/หน้า</b> (แถวละ 1 สินค้า: รูป · ชื่อ · ราคา · QR) แนะนำ</label>
-        <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="radio" name="ckSize" value="small"> เล็ก ประหยัดกระดาษ (3 คอลัมน์ หลายสินค้า/หน้า)</label>
-        <hr><label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckPhoto" checked> แสดงรูปสินค้า (ถ้ามี)</label>
-        <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckPrice" checked> แสดงราคา</label>
-        <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="ckBreak"> ขึ้นหน้าใหม่ทุกหมวด</label></div>`,
-      showCancelButton: true, confirmButtonText: 'พิมพ์', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#6a1b9a',
-      preConfirm: () => {
-        const sel = [...document.querySelectorAll('.ck:checked')].map(c => c.value);
-        if (!sel.length) return Swal.showValidationMessage('เลือกอย่างน้อย 1 หมวด');
-        return { sel, photo: $('ckPhoto').checked, price: $('ckPrice').checked, brk: $('ckBreak').checked, size: document.querySelector('[name=ckSize]:checked').value };
-      },
+    if (!S.products.some(sellable)) return toast('ยังไม่มีสินค้าที่ขายอยู่', 'warning');
+    const lb = 'style="display:flex;gap:8px;align-items:center;margin:5px 0"';
+    const r = await pickProducts('📖 พิมพ์แคตตาล็อกสแกน', {
+      kind: 'cat',
+      extraHtml: `<hr><div class="formgrid" style="text-align:left">
+        <div><label class="f" style="margin-top:0">ขนาด</label>
+          <label ${lb}><input type="radio" name="ckSize" value="big" checked> <b>ใหญ่</b> 4 สินค้า/หน้า (รูป · ชื่อ · ราคา · QR)</label>
+          <label ${lb}><input type="radio" name="ckSize" value="small"> เล็ก 3 คอลัมน์ (ประหยัดกระดาษ เหมาะกับพิมพ์เพิ่มทีละน้อย)</label></div>
+        <div><label class="f" style="margin-top:0">การจัดหน้า</label>
+          <label ${lb}><input type="radio" name="ckGroup" value="cat" checked> แยกตามหมวด</label>
+          <label ${lb}><input type="radio" name="ckGroup" value="all"> รวมกัน (เรียงตามลำดับที่เลือกด้านบน)</label>
+          <label ${lb}><input type="checkbox" id="ckBreak"> ขึ้นหน้าใหม่ทุกหมวด</label></div>
+        <div class="full"><label ${lb}><input type="checkbox" id="ckPhoto" checked> แสดงรูปสินค้า (ถ้ามี)</label>
+          <label ${lb}><input type="checkbox" id="ckPrice" checked> แสดงราคา</label></div></div>`,
+      readExtra: () => ({ photo: $('ckPhoto').checked, price: $('ckPrice').checked, group: document.querySelector('[name=ckGroup]:checked').value, brk: $('ckBreak').checked, size: document.querySelector('[name=ckSize]:checked').value }),
     });
-    if (!isConfirmed) return;
+    if (!r) return;
+    const value = r.extra, items = r.picked.map(x => x.p);
+    markPrinted('cat', r.picked);
+    const order = c => { const i = CAT_MAIN.findIndex(x => x[0] === c); return i < 0 ? 99 : i; };
+    // กลุ่มที่จะพิมพ์: แยกหมวด (ตามลำดับหมวด ข้างในตามลำดับที่เลือก) หรือรวมเป็นกลุ่มเดียว
+    const groupList = value.group === 'all' ? [['', items]]
+      : [...new Set(items.map(p => p.category || 'ทั่วไป'))].sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'th'))
+        .map(c => [c, items.filter(p => (p.category || 'ทั่วไป') === c)]);
+    if (value.group === 'all') value.brk = false;
     const fmt = n => num(n).toLocaleString('th-TH', { maximumFractionDigits: 2 });
     const cell = (p, pack) => `<div class="it"><div class="q">${qrSvg(pack ? p.code + '.L' : p.code, 3)}</div><div class="tx">
         ${value.photo && p.photo ? `<img class="ph" src="${p.photo}">` : ''}
@@ -736,8 +810,7 @@
     const title = `แคตตาล็อกสินค้าสำหรับสแกน · สหกรณ์${esc(S.settings.schoolName || '')}`;
     if (value.size === 'big') {
       // แบบใหญ่: 4 สินค้าต่อหน้า แถวละ 1 สินค้า [รูป | ชื่อ | ราคา | QR] QR อยู่ขวาสุด เว้นระยะห่างแถวชัดเจน กันสแกนผิด
-      const groups = value.sel.map(c => active.filter(p => (p.category || 'ทั่วไป') === c).sort((a, b) => a.name.localeCompare(b.name, 'th'))
-        .flatMap(p => [[p, false, c]].concat(p.packSize > 1 ? [[p, true, c]] : [])));
+      const groups = groupList.map(([, ps]) => ps.flatMap(p => [[p, false, p.category || 'ทั่วไป']].concat(p.packSize > 1 ? [[p, true, p.category || 'ทั่วไป']] : [])));
       const flat = value.brk ? null : [].concat(...groups);
       const chunks = [];
       (flat ? [flat] : groups).forEach(g => { for (let i = 0; i < g.length; i += 4) chunks.push(g.slice(i, i + 4)); });
@@ -758,10 +831,9 @@
          .bpr { text-align: center; color: #4a148c; } .bpr b { display: block; font-size: 30pt; line-height: 1; } .bpr span { font-size: 11pt; }
          .bq { text-align: center; border-left: 2px dashed #bbb; padding-left: 4mm; } .bq svg { width: 48mm; height: 48mm; margin: 0 auto; } .bq div { font-size: 8pt; color: #888; }`);
     }
-    const body = value.sel.map((c, i) => {
-      const items = active.filter(p => (p.category || 'ทั่วไป') === c).sort((a, b) => a.name.localeCompare(b.name, 'th'));
-      const cells = items.map(p => cell(p, false) + (p.packSize > 1 ? cell(p, true) : '')).join('');
-      return `<section class="${value.brk && i ? 'brk' : ''}"><h2>${CAT_ICON[c] || '🏷️'} ${esc(c)}</h2><div class="cg">${cells}</div></section>`;
+    const body = groupList.map(([c, ps], i) => {
+      const cells = ps.map(p => cell(p, false) + (p.packSize > 1 ? cell(p, true) : '')).join('');
+      return `<section class="${value.brk && i ? 'brk' : ''}">${c ? `<h2>${CAT_ICON[c] || '🏷️'} ${esc(c)}</h2>` : ''}<div class="cg">${cells}</div></section>`;
     }).join('');
     openPrint('แคตตาล็อกสินค้า', `<div class="hd"><b>${title}</b><span>${stamp}</span></div>${body}
       <div class="ft">สแกนทีละช่อง · ราคาในระบบคือราคาที่ใช้จริง ถ้าราคาบนแผ่นไม่ตรง ให้พิมพ์แผ่นใหม่</div>`,
@@ -1228,6 +1300,10 @@
         <table class="t" style="margin-top:10px"><tr><th>ชื่อเครื่อง</th><th>ลงทะเบียนเมื่อ</th><th>ใช้ล่าสุด</th><th>สถานะ</th><th></th></tr>
         ${S.devices.filter(d => !d.expires || d.expires >= ymd()).map(d => `<tr><td>${esc(d.name)}${d.expires ? '<br><span class="small muted">ชั่วคราว ใช้ได้ถึง ' + esc(String(d.expires).slice(0, 16)) + '</span>' : ''}</td><td>${esc(d.createdAt)}</td><td>${esc(d.lastSeen)}</td><td>${d.active === 'ใช่' ? '<span class="tag green">ใช้งาน</span>' : '<span class="tag red">ยกเลิกแล้ว</span>'}</td>
           <td class="nowrap">${d.active === 'ใช่' && can() ? `<button class="btn sm red" data-rv="${esc(d.id)}">ยกเลิกเครื่อง</button> ` : ''}${S.me.role === 'owner' ? `<button class="btn sm" data-dvdel="${esc(d.id)}" title="ลบออกจากรายการ (แอดมินหลัก)">🗑️ ลบ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีเครื่อง</td></tr>'}</table></div>
+      <div class="card"><h2>↕️ ลำดับสินค้าแบบ "จัดเอง"</h2>
+        <p class="small muted">ใช้ตอนพิมพ์แคตตาล็อก สติกเกอร์ QR และป้ายราคา เมื่อเลือก "เรียงจัดเอง" · สินค้าใหม่ที่ยังไม่ได้จัดจะต่อท้ายตามรหัส</p>
+        <div class="tablebox" style="max-height:320px"><table class="t" id="poTable"></table></div>
+        <div class="row wrap" style="margin-top:8px;gap:8px"><button class="btn green" id="poSave" ${ro()}>บันทึกลำดับ</button><button class="btn" id="poReset" ${ro()}>เรียงใหม่ตามรหัส</button><span class="small muted" id="poMsg"></span></div></div>
       <div class="card"><h2>👁️ เมนูที่แสดง</h2>
         <p class="small muted">ปิดเมนูที่ยังไม่ใช้ เพื่อไม่ให้สับสน (ข้อมูลไม่หาย เปิดกลับมาได้ทุกเมื่อ) · ตอนนี้ระยะที่ 1 ยังไม่ใช้ หุ้น/เงินออม จึงซ่อนไว้</p>
         <div class="chips" id="hmList">${MENUS.map(([k, l]) => `<label class="chip" style="cursor:pointer"><input type="checkbox" data-hm="${k}" ${hidden().includes(k) ? '' : 'checked'} ${ro()}> ${l}</label>`).join('')}</div>
@@ -1250,6 +1326,22 @@
     };
     $('dvAdd').onclick = pairDevice;
     $('dvSign').onclick = printShopSign;
+    { // ลำดับจัดเอง
+      const plist = S.products.filter(sellable);
+      let ord = customOrder(plist), dirty = false;
+      const draw = () => {
+        $('poTable').innerHTML = '<tr><th>ลำดับ</th><th>สินค้า</th><th>หมวด</th><th></th></tr>' + ord.map((c, i) => { const p = plist.find(x => x.code === c);
+          return `<tr><td class="c">${i + 1}</td><td>${esc(p.name)} <span class="small muted">${esc(c)}</span></td><td class="small">${esc(p.category || '')}</td>
+            <td class="nowrap">${can() ? `<button class="btn sm" data-pu="${i}" ${i ? '' : 'disabled'}>↑</button><button class="btn sm" data-pd="${i}" ${i < ord.length - 1 ? '' : 'disabled'}>↓</button>` : ''}</td></tr>`; }).join('');
+        $('poMsg').textContent = dirty ? 'ยังไม่ได้บันทึก' : '';
+        const sw = (i, j) => { [ord[i], ord[j]] = [ord[j], ord[i]]; dirty = true; draw(); };
+        document.querySelectorAll('[data-pu]').forEach(b => b.onclick = () => sw(+b.dataset.pu, +b.dataset.pu - 1));
+        document.querySelectorAll('[data-pd]').forEach(b => b.onclick = () => sw(+b.dataset.pd, +b.dataset.pd + 1));
+      };
+      draw();
+      $('poReset').onclick = () => { ord = plist.slice().sort(natCode).map(p => p.code); dirty = true; draw(); };
+      $('poSave').onclick = async () => { const r = await save('saveProdOrder', { list: ord }, 'บันทึกลำดับแล้ว'); S.settings.prodOrder = JSON.stringify(r.prodOrder); dirty = false; draw(); };
+    }
     $('hmSave').onclick = async () => {
       const list = [...document.querySelectorAll('[data-hm]')].filter(x => !x.checked).map(x => x.dataset.hm);
       await save('saveHiddenMenus', { list }, 'บันทึกแล้ว');
