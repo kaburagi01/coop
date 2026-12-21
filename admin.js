@@ -61,12 +61,18 @@
       $('title').textContent = 'สหกรณ์ ' + (S.settings.schoolName || 'โรงเรียน') + ' · หน้าครู';
       $('navWipe').classList.toggle('hidden', !isOwner());
       if (tab === 'wipe' && !isOwner()) tab = 'dash';
-      applyHidden();
+      applyHidden(); badge();
       if (hidden().includes(tab)) tab = 'dash';
       go(tab);
     } catch (e) { if (e.code !== 'SESSION_EXPIRED') alertErr(e); }
   }
-  async function reload() { S = await call('adminInit'); applyHidden(); }
+  async function reload() { S = await call('adminInit'); applyHidden(); badge(); }
+  // ป้ายตัวเลขบนเมนูวันขาย: บิลที่เวรแจ้งผิดรอครูยกเลิก
+  function badge() {
+    const b = $('nav').querySelector('[data-t=days]'); if (!b) return;
+    const n = (S.billReports || []).length, soon = (S.billReports || []).some(r => r.daysLeft <= 3);
+    b.innerHTML = '🗓️ วันขาย / ตรวจปิดร้าน' + (n ? ` <span class="tag ${soon ? 'red' : 'yellow'}" style="margin-left:4px">${n}</span>` : '');
+  }
   // เมนูที่ซ่อน (ตั้งในหน้าตั้งค่า) · ตั้งค่าซ่อนไม่ได้
   function hidden() { try { const a = JSON.parse((S && S.settings.hiddenMenus) || '[]'); return Array.isArray(a) ? a.filter(x => x !== 'settings') : []; } catch (e) { return []; } }
   function applyHidden() {
@@ -137,6 +143,7 @@
       <div class="hero"><div><div class="hh">${hello} ${esc(S.me.name)} 👋</div><div class="hs">${thaiDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · สหกรณ์${esc(S.settings.schoolName || '')}</div></div>
         <div class="qa"><button class="btn" data-go="receive">📥 รับสินค้าเข้า</button><button class="btn" data-go="reports">📄 พิมพ์เอกสาร</button><button class="btn" data-go="products">📦 สินค้า</button></div></div>
       ${shopLine(d.shop, d.unclosedDays)}
+      ${reportAlert()}
       ${d.pendingDays.length ? `<div class="alert yellow">🔔 มี <b>${d.pendingDays.length} วัน</b>ที่ปิดร้านแล้วรอครูตรวจ <button class="btn sm yellow" data-go="days">ไปตรวจ</button></div>` : ''}
       <div class="kpis">
         ${stat('💵', 'k1', 'ยอดขายวันนี้', baht(d.today.sales), `${d.today.bills} บิล · กำไร ${baht(d.today.profit)}`)}
@@ -153,6 +160,16 @@
           <p class="small muted" style="margin-top:10px">ของเสียหาย/หมดอายุเดือนนี้ ${baht(d.lossMonth)}</p></div>
       </div>`;
     $('content').querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+  }
+
+  // เตือนบิลที่เวรแจ้งผิด (กันครูลืม) · ใกล้ครบ 14 วันขึ้นสีแดง
+  function reportAlert() {
+    const L = (S.billReports || []).filter(r => !r.expired);
+    if (!L.length) return '';
+    const soon = L.filter(r => r.daysLeft <= 3), sum = L.reduce((a, r) => a + num(r.total), 0);
+    return `<div class="alert ${soon.length ? '' : 'yellow'}" style="${soon.length ? 'background:#ffebee;color:#b71c1c;border:1px solid #ef9a9a' : ''}">📣 เวรแจ้งบิลผิด <b>${L.length} บิล</b> (${baht(sum)}) รอครูยกเลิก
+      ${soon.length ? `<br><b>⏰ ${soon.length} บิลใกล้หมดเวลา</b> (ยกเลิกได้ภายใน 14 วันหลังวันขาย เหลือ ${Math.min(...soon.map(r => r.daysLeft))} วัน)` : ''}
+      <button class="btn sm ${soon.length ? 'red' : 'yellow'}" data-go="days">ไปจัดการ</button></div>`;
   }
 
   // แถบสถานะร้าน + เตือนวันที่เปิดร้านแล้วไม่ได้ปิด
@@ -261,13 +278,31 @@
   async function days() {
     await reload();
     const tag = s => s === 'ตรวจแล้ว' ? '<span class="tag green">ตรวจแล้ว</span>' : s === 'รอครูตรวจ' ? '<span class="tag yellow">รอครูตรวจ</span>' : `<span class="tag">${esc(s || '-')}</span>`;
+    const RP = S.billReports || [];
     $('content').innerHTML = `<h2 class="page">วันขาย / ตรวจปิดร้าน</h2>
+      ${RP.length ? `<div class="card" style="border-left:6px solid #ef6c00"><h2>📣 บิลที่เวรแจ้งผิด รอครูจัดการ (${RP.length})</h2>
+        <p class="small muted">ยกเลิกบิล = คืนของเข้าสต็อก ยอดขายไม่นับบิลนี้ (บิลเดิมเก็บไว้เป็นหลักฐาน) · ยกเลิกได้ภายใน 14 วันหลังวันขาย</p>
+        <div class="tablebox"><table class="t"><tr><th>วันที่บิล</th><th>ผู้ซื้อ</th><th>รายการ</th><th class="n">ยอด</th><th>เหตุผลที่แจ้ง</th><th>เหลือเวลา</th><th></th></tr>
+        ${RP.map(r => `<tr><td>${thaiDate(r.billDate)} ${esc(String(r.billTime).slice(0, 5))}</td><td>${esc(r.who)}</td><td class="small">${esc(r.items)}</td><td class="n">${baht(r.total)}</td>
+          <td class="small">${esc(r.reason)}<div class="muted">${esc(r.device)} · ${esc(String(r.at).slice(5, 16))}</div></td>
+          <td>${r.expired ? '<span class="tag red">หมดเวลา</span>' : `<span class="tag ${r.daysLeft <= 3 ? 'red' : 'yellow'}">${r.daysLeft} วัน</span>`}</td>
+          <td style="white-space:nowrap">${can() ? `${r.expired ? '' : `<button class="btn sm red" data-vb="${esc(r.billId)}" data-why="${esc(r.reason)}">🚫 ยกเลิกบิล</button>`} <button class="btn sm" data-dm="${esc(r.id)}">ไม่ต้องยกเลิก</button>` : ''}</td></tr>`).join('')}
+        </table></div>${RP.some(r => r.expired) ? '<p class="small bad">บิลที่หมดเวลา ยกเลิกไม่ได้แล้ว ให้ใช้ตัดสต็อก/รับเข้าปรับยอด แล้วกด "ไม่ต้องยกเลิก"</p>' : ''}</div>` : ''}
       <div class="tablebox"><table class="t"><tr><th>วันที่</th><th>นักเรียนเวร</th><th>เหรัญญิก</th><th class="n">ยอดขาย</th><th class="n">เงินที่นับได้</th><th class="n">ส่วนต่าง</th><th>สถานะ</th><th></th></tr>
       ${S.days.map(d => `<tr><td>${thaiDate(d.date)}</td><td>${esc(d.sellers)}</td><td>${esc(d.treasurer)}${d.treasurerOk === 'ใช่' ? ' ✓' : ''}</td>
         <td class="n">${d.closedAt ? baht(d.salesTotal) : '-'}</td><td class="n">${d.closedAt ? baht(d.cash) : '-'}</td>
         <td class="n ${num(d.diff) ? 'bad' : ''}">${d.closedAt ? baht(d.diff) : '-'}</td><td>${tag(d.status)}${d.verifiedBy ? `<div class="small muted">${esc(d.verifiedBy)}</div>` : ''}</td>
-        <td>${d.status === 'รอครูตรวจ' && can() ? `<button class="btn sm green" data-v="${esc(d.date)}">ยืนยัน</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">ยังไม่มีวันขาย</td></tr>'}
+        <td style="white-space:nowrap"><button class="btn sm" data-bl="${esc(d.date)}">🧾 บิล</button> ${d.status === 'รอครูตรวจ' && can() ? `<button class="btn sm green" data-v="${esc(d.date)}">ยืนยัน</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">ยังไม่มีวันขาย</td></tr>'}
       </table></div>`;
+    $('content').querySelectorAll('[data-vb]').forEach(b => b.onclick = async () => { if (await voidBill(b.dataset.vb, b.dataset.why)) days(); });
+    $('content').querySelectorAll('[data-bl]').forEach(b => b.onclick = () => billsOfDay(b.dataset.bl));
+    $('content').querySelectorAll('[data-dm]').forEach(b => b.onclick = async () => {
+      const r = RP.find(x => x.id === b.dataset.dm);
+      const c = await Swal.fire({ title: 'ไม่ต้องยกเลิกบิลนี้?', html: `${esc(r.who)} · ${baht(r.total)}<br><span class="small">${esc(r.items)}</span><br><br>ใช้เมื่อตรวจแล้วบิลถูกต้อง หรือแก้ยอดด้วยวิธีอื่นแล้ว`, showCancelButton: true, confirmButtonText: 'ไม่ต้องยกเลิก', cancelButtonText: 'กลับ' });
+      if (!c.isConfirmed) return;
+      try { await save('dismissReport', { id: r.id }, 'บันทึกแล้ว'); } catch (e) { return; }
+      days();
+    });
     $('content').querySelectorAll('[data-v]').forEach(b => b.onclick = async () => {
       const d = S.days.find(x => x.date === b.dataset.v);
       const { value, isConfirmed } = await Swal.fire({
@@ -280,6 +315,45 @@
       await save('verifyDay', { date: d.date, note: value }, 'ยืนยันแล้ว');
       days();
     });
+  }
+
+  // ยกเลิกบิล (ครู) · คืน true ถ้ายกเลิกสำเร็จ
+  async function voidBill(billId, why, info) {
+    const { value, isConfirmed } = await Swal.fire({
+      icon: 'warning', title: '🚫 ยกเลิกบิลนี้?',
+      html: `${info ? `<p>${info}</p>` : ''}<p class="small" style="text-align:left">• ของในบิลคืนเข้าสต็อก<br>• ยอดขาย ใบขายสด ใบสรุป จะไม่นับบิลนี้<br>• วันที่ครูตรวจแล้ว จะกลับเป็น "รอครูตรวจ" (ยอดเปลี่ยน)<br>• บิลเดิมเก็บไว้เป็นหลักฐาน ดูได้ที่ปุ่ม 🧾 บิล</p>`,
+      input: 'text', inputValue: why || '', inputPlaceholder: 'เหตุผล เช่น เวรสแกนผิดสินค้า',
+      inputValidator: v => (!v || !v.trim() ? 'ต้องใส่เหตุผล' : null),
+      showCancelButton: true, confirmButtonText: 'ยกเลิกบิล', cancelButtonText: 'กลับ', confirmButtonColor: '#c62828',
+    });
+    if (!isConfirmed) return false;
+    let r; try { r = await save('voidBill', { billId, reason: value.trim() }); } catch (e) { return false; }
+    await reload();
+    await Swal.fire({ icon: 'success', title: 'ยกเลิกบิลแล้ว', html: `คืนของเข้าสต็อก · ยอดขายวันที่ ${esc(thaiDate(r.date))} ลดลง ${baht(r.total)}${r.reopened ? '<br><b>วันนี้กลับเป็น "รอครูตรวจ" กรุณายืนยันใหม่</b>' : ''}` });
+    return true;
+  }
+  // รายการบิลของวัน + ปุ่มยกเลิก + บิลที่ยกเลิกแล้ว
+  async function billsOfDay(date) {
+    busy('กำลังโหลดบิล…');
+    let D; try { D = await call('dayBills', { date }); Swal.close(); } catch (e) { Swal.close(); return alertErr(e); }
+    const who = b => b.custType === 'สมาชิก' ? esc(b.memberName) + ' <span class="muted">' + esc(b.memberId) + '</span>' : esc(Coop.custLabel(b.custType)) + (b.custType === 'ทั่วไป' && b.memberName && b.memberName !== 'อื่นๆ' ? ': ' + esc(b.memberName) : '');
+    const r = await Swal.fire({
+      title: '🧾 บิลวันที่ ' + thaiDate(date), width: 900, showConfirmButton: false, showCloseButton: true,
+      html: `<div style="max-height:65vh;overflow:auto;text-align:left">
+        <p class="small muted">${D.bills.length} บิล · ${baht(D.bills.reduce((a, b) => a + b.total, 0))}${D.canVoid ? '' : ' · <b>เกิน 14 วัน ยกเลิกบิลไม่ได้แล้ว</b>'}</p>
+        <table class="t"><tr><th>เวลา</th><th>ผู้ซื้อ</th><th>รายการ</th><th class="n">ยอด</th><th></th></tr>
+        ${D.bills.slice().reverse().map(b => `<tr><td>${esc(String(b.time).slice(0, 5))}</td><td>${who(b)}</td>
+          <td class="small">${esc(b.items)}${b.flags.length ? `<div style="color:#e65100">⚠️ ${esc(b.flags.join(' · '))}</div>` : ''}${b.report ? `<div style="color:#c62828">📣 เวรแจ้ง: ${esc(b.report)}</div>` : ''}${b.receipt ? `<div class="muted">ใบเสร็จ ${esc(b.receipt)}</div>` : ''}</td>
+          <td class="n">${baht(b.total)}</td><td>${can() && D.canVoid && !b.receipt ? `<button class="btn sm ${b.report ? 'red' : ''}" data-x="${esc(b.billId)}">🚫 ยกเลิก</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ไม่มีบิล</td></tr>'}</table>
+        ${D.voided.length ? `<h3 style="margin-top:14px">บิลที่ยกเลิกแล้ว (${D.voided.length})</h3><table class="t">
+          ${D.voided.map(b => `<tr style="color:#888"><td><s>${esc(String(b.time).slice(0, 5))}</s></td><td><s>${esc(b.memberName)}</s></td><td class="small"><s>${esc(b.items)}</s><div>เหตุผล: ${esc(b.voidReason)} · โดย ${esc(b.voidBy)} ${esc(String(b.voidAt).slice(5, 16))}</div></td><td class="n"><s>${baht(b.total)}</s></td></tr>`).join('')}</table>` : ''}</div>`,
+      didOpen: el => el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => Swal.close({ isConfirmed: true, value: b.dataset.x })),
+    });
+    const id = r && r.value;
+    if (!id) return;
+    const b = D.bills.find(x => x.billId === id);
+    if (await voidBill(id, b.report, `${esc(String(b.time).slice(0, 5))} ${who(b)} · <b>${baht(b.total)}</b><br><span class="small">${esc(b.items)}</span>`)) { if (tab === 'days') days(); billsOfDay(date); }
+    else billsOfDay(date);
   }
 
   /* ---------------- สินค้า ---------------- */

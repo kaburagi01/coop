@@ -13,7 +13,8 @@
   let training = LS.get('training', false);
   const TRAIN_REMIND_MS = 20 * 60000;
   let trainAck = 0, trainAsking = false;
-  let skewMs = 0;
+  let skewMs = Number(LS.get('skew', 0)) || 0;   // นาฬิกามือถือคลาดจากเซิร์ฟเวอร์ (มิลลิวินาที) · จำไว้ใช้ตอนเน็ตหลุด
+  const srvNow = () => Date.now() + skewMs;        // เวลาตามเซิร์ฟเวอร์ ใช้ลงเวลาบิล
   let cart = [];                               // { key, code, pack, qty, price, name, unit }
   let cust = { type: null, memberId: '', memberName: '' };
   let byKey = new Map(), members = new Map();
@@ -40,7 +41,7 @@
     try {
       const t0 = Date.now();
       const r = await api('shopInit', { device: dev.token });
-      skewMs = r.serverTime - (t0 + Date.now()) / 2;
+      skewMs = r.serverTime - (t0 + Date.now()) / 2; LS.set('skew', skewMs);
       netResult(true);
       delete r.ok;
       data = r;
@@ -90,7 +91,7 @@
     if (id === 'scrSell') { renderCart(); renderCust(); }
   }
 
-  const now = () => new Date(Date.now());
+  const now = () => new Date(srvNow());
 
   function tick() {
     $('clock').textContent = thaiClock(new Date());
@@ -140,6 +141,26 @@
     const key = why + '|' + queue.length + '|' + netBad;
     if (key !== lastHoursKey) { lastHoursKey = key; if (selling) updateSave(); if (opening) updateOpenBtn(); }
   }
+  // ครูแก้ราคา/สินค้าระหว่างวัน → โหลดรายการสินค้าใหม่เอง (ไม่ปิดกล้อง ไม่ล้างตะกร้า) และปรับราคาในตะกร้าให้ตรง
+  var syncing = false;
+  async function syncProducts() {
+    if (syncing || !dev) return;
+    syncing = true;
+    try {
+      const r = await api('shopInit', { device: dev.token });
+      delete r.ok;
+      const oldPrice = new Map(data.products.map(p => [p.code, p.price + '|' + p.packPrice]));
+      Object.assign(data, { products: r.products, members: r.members, settings: r.settings, officers: r.officers, roster: r.roster, prodVer: r.prodVer });
+      LS.set('shop', data);
+      indexData();
+      let changed = 0;
+      cart.forEach(c => { const p = data.products.find(x => x.code === c.code); if (!p) return; const np = c.pack ? p.packPrice : p.price; if (np !== c.price) { c.price = np; changed++; } c.name = p.name; });
+      if (cart.length) renderCart();
+      const priceMoved = r.products.some(p => oldPrice.has(p.code) && oldPrice.get(p.code) !== p.price + '|' + p.packPrice);
+      if (!Swal.isVisible()) toast(changed ? '💲 ราคาสินค้าเปลี่ยน · ปรับราคาในตะกร้าแล้ว ' + changed + ' รายการ' : priceMoved ? '💲 ราคาสินค้าอัปเดตแล้ว' : 'รายการสินค้าอัปเดตแล้ว', changed ? 'warning' : 'info');
+    } catch (e) { /* ลองใหม่รอบถัดไป */ }
+    finally { syncing = false; }
+  }
   // ถามเซิร์ฟเวอร์: เน็ตใช้ได้ไหม + ร้านเปิดไหม (แทน ping)
   var polling = null;
   function pollShop() {
@@ -150,8 +171,9 @@
       try {
         const t0 = Date.now();
         const r = await Promise.race([api('shopStatus', { device: dev.token }), new Promise((_, rj) => setTimeout(() => rj(new NetError('timeout')), 15000))]);
-        skewMs = r.serverTime - (t0 + Date.now()) / 2;
+        skewMs = r.serverTime - (t0 + Date.now()) / 2; LS.set('skew', skewMs);
         if (data) { data.shop = r.shop; LS.set('shop', data); }
+        if (data && r.prodVer && data.prodVer && r.prodVer !== data.prodVer) syncProducts();
         if (dev.expires !== (r.deviceExpires || '')) { dev.expires = r.deviceExpires || ''; LS.set('device', dev); }
         netResult(true);
       } catch (e) {
@@ -337,7 +359,7 @@
     if (!training) {
       let err = null;
       await busy('กำลังเปิดร้าน…', async () => {
-        try { await api('openDay', { device: dev.token, date: d.date, sellers: d.sellers, treasurer: d.treasurer, clientTime: Date.now() }); netResult(true); }
+        try { await api('openDay', { device: dev.token, date: d.date, sellers: d.sellers, treasurer: d.treasurer, clientTime: srvNow() }); netResult(true); }
         catch (e) { err = e; }
       });
       if (err) {
@@ -558,13 +580,13 @@
     const total = cartTotal();
     const sale = {
       id: 'B' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(),
-      clientTime: Date.now(), custType: cust.type, memberId: cust.memberId, memberName: cust.memberName,
+      clientTime: srvNow(), custType: cust.type, memberId: cust.memberId, memberName: cust.memberName,
       items: cart.map(c => ({ code: c.code, pack: c.pack, qty: c.qty, price: c.price, name: c.name })),
     };
     const who = cust.type === 'สมาชิก' || cust.type === 'ทั่วไป' ? cust.memberName : Coop.custLabel(cust.type);
     if (!training) {
       const d = ymd(now());
-      (localSales[d] = localSales[d] || []).push({ id: sale.id, total });
+      (localSales[d] = localSales[d] || []).push({ id: sale.id, total, time: now().toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }), who, items: cart.map(c => c.name + ' ×' + c.qty).join(', ') });
       Object.keys(localSales).sort().slice(0, -7).forEach(k => delete localSales[k]);   // เก็บแค่ 7 วันล่าสุด
       LS.set('localSales', localSales);
       // ตัดสต็อกในเครื่องเพื่อให้หน้าค้นหาแสดงตรง
@@ -635,12 +657,14 @@
       }
     }
     const d = ymd(now());
-    const total = (localSales[d] || []).reduce((a, s) => a + s.total, 0);
+    const all = localSales[d] || [];
+    const total = all.reduce((a, s) => a + s.total, 0), wrong = all.filter(s => s.reported), wrongSum = wrong.reduce((a, s) => a + s.total, 0), expect = total - wrongSum;
     const sellers = (day && day.sellers ? day.sellers.split(', ') : []);
     const { value } = await Swal.fire({
       title: 'ปิดร้าน',
       html: `<div style="text-align:left">
         <div class="muted small">ยอดขายวันนี้ในเครื่องนี้</div><div class="big-total">${baht(total)}</div>
+        ${wrong.length ? `<div class="small" style="background:#fff8e1;border-radius:8px;padding:6px 8px;margin:4px 0">⚠️ แจ้งบิลผิด ${wrong.length} บิล (รอครูยกเลิก) −${baht(wrongSum)}<br><b>เงินที่ควรมี ${baht(expect)}</b></div>` : ''}
         <label class="f">เงินที่นับได้จริง (บาท)</label><input type="number" id="cCash" inputmode="decimal" min="0" step="any">
         <div id="cDiff" class="small" style="margin-top:4px"></div>
         <label class="f">ผู้ส่งเงิน (กรรมการขายสินค้า)</label>
@@ -649,7 +673,7 @@
         <label style="display:flex;gap:8px;margin-top:10px;align-items:center"><input type="checkbox" id="cOk"> เหรัญญิกได้รับเงินแล้ว</label>
       </div>`,
       showCancelButton: true, confirmButtonText: 'ปิดร้าน', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#2e7d32',
-      didOpen: () => { $('cCash').oninput = () => { const v = num($('cCash').value) - total; $('cDiff').innerHTML = $('cCash').value === '' ? '' : (v === 0 ? '<span class="ok">ตรงกับยอดขาย</span>' : `<span class="bad">${v > 0 ? 'เงินเกิน' : 'เงินขาด'} ${baht(Math.abs(v))}</span>`); }; },
+      didOpen: () => { $('cCash').oninput = () => { const v = num($('cCash').value) - expect; $('cDiff').innerHTML = $('cCash').value === '' ? '' : (v === 0 ? '<span class="ok">ตรงกับยอดขาย' + (wrong.length ? ' (หักบิลที่แจ้งผิดแล้ว)' : '') + '</span>' : `<span class="bad">${v > 0 ? 'เงินเกิน' : 'เงินขาด'} ${baht(Math.abs(v))}</span>`); }; },
       preConfirm: () => {
         if ($('cCash').value === '') { Swal.showValidationMessage('กรอกเงินที่นับได้'); return false; }
         if (!$('cTreas').value.trim()) { Swal.showValidationMessage('กรอกชื่อเหรัญญิก'); return false; }
@@ -661,7 +685,7 @@
     day = Object.assign(day || { date: d }, { closed: true, closeInfo: { salesTotal: total, cash: value.cash, diff: value.cash - total, sender: value.sender, treasurer: value.treasurer } });
     LS.set('day', day);
     if (!training) {
-      queue.push({ kind: 'closeDay', body: Object.assign({ date: d, clientTime: Date.now() }, value) });
+      queue.push({ kind: 'closeDay', body: Object.assign({ date: d, clientTime: srvNow() }, value) });
       LS.set('queue', queue);
       await busy('กำลังส่งยอดปิดร้าน…', flush);
     }
@@ -680,6 +704,42 @@
     day.closed = false; LS.set('day', day); show('scrSell');
   };
 
+  /* ---------------- บิลวันนี้ / แจ้งบิลผิด ---------------- */
+  const WRONG_WHY = ['สแกนผิดสินค้า', 'กดจำนวนผิด', 'เลือกผู้ซื้อผิด', 'ลูกค้าคืนของ / ไม่เอาแล้ว', 'บันทึกซ้ำ'];
+  async function billsDialog() {
+    const d = ymd(now()), list = (localSales[d] || []).slice().reverse();
+    if (training) return Swal.fire({ icon: 'info', title: 'โหมดฝึกขาย', text: 'บิลในโหมดฝึกไม่เข้าระบบ ไม่ต้องแจ้ง' });
+    const r = await Swal.fire({
+      title: '🧾 บิลวันนี้ (เครื่องนี้)', showConfirmButton: false, showCloseButton: true,
+      html: list.length ? `<p class="small muted" style="margin:0 0 6px">บิลผิด: ขายบิลที่ถูกใหม่ก่อน แล้วกด "แจ้งบิลผิด" ที่บิลเดิม · ครูเป็นผู้ยกเลิก</p>
+        <div style="max-height:60vh;overflow:auto;text-align:left">${list.map(s => `<div style="border-bottom:1px solid #eee;padding:6px 0;display:flex;gap:8px;align-items:center">
+          <div style="flex:1"><b>${esc(s.time || '')}</b> ${esc(s.who || '')} · <b>${baht(s.total)}</b><div class="small muted">${esc(s.items || '')}</div>
+          ${s.reported ? `<div class="small" style="color:#e65100">⚠️ แจ้งแล้ว: ${esc(s.reported)} · รอครูยกเลิก</div>` : ''}</div>
+          ${isPending(s.id) ? '<span class="small muted">⏳ ยังส่งไม่ถึง</span>' : `<button class="btn sm ${s.reported ? '' : 'red'}" data-w="${esc(s.id)}">${s.reported ? 'แก้เหตุผล' : 'แจ้งบิลผิด'}</button>`}</div>`).join('')}</div>`
+        : '<p class="muted">วันนี้เครื่องนี้ยังไม่มีบิล</p>',
+      didOpen: el => el.querySelectorAll('[data-w]').forEach(b => b.onclick = () => Swal.close({ isConfirmed: true, value: b.dataset.w })),
+    });
+    const id = r && r.value;
+    if (!id) return;
+    const s = list.find(x => x.id === id);
+    const w = await Swal.fire({
+      title: 'แจ้งบิลผิด', showCancelButton: true, confirmButtonText: 'แจ้งครู', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#c62828',
+      html: `<div style="text-align:left"><p>${esc(s.time || '')} ${esc(s.who || '')} · <b>${baht(s.total)}</b><br><span class="small muted">${esc(s.items || '')}</span></p>
+        ${WRONG_WHY.map((t, i) => `<label style="display:flex;gap:8px;padding:6px 0"><input type="radio" name="ww" value="${esc(t)}" ${i === 0 ? 'checked' : ''}> ${esc(t)}</label>`).join('')}
+        <input type="text" id="wwNote" placeholder="รายละเอียดเพิ่ม เช่น ที่ถูกคือ น้ำ 5 บาท" style="width:100%;margin-top:6px"></div>`,
+      preConfirm: () => { const v = document.querySelector('[name=ww]:checked').value, n = $('wwNote').value.trim(); return v + (n ? ': ' + n : ''); },
+    });
+    if (!w.isConfirmed) return billsDialog();
+    try {
+      await busy('กำลังแจ้งครู…', () => api('reportBill', { device: dev.token, billId: id, reason: w.value }));
+      s.reported = w.value; const orig = (localSales[d] || []).find(x => x.id === id); if (orig) orig.reported = w.value; LS.set('localSales', localSales);
+      await Swal.fire({ icon: 'success', title: 'แจ้งครูแล้ว', html: 'ครูจะยกเลิกบิลนี้ในหน้าครู<br><b>ถ้ายังไม่ได้ขายบิลที่ถูก ให้ขายใหม่ได้เลย</b>', timer: 2500, showConfirmButton: false });
+    } catch (e) {
+      await Swal.fire({ icon: 'error', title: 'แจ้งไม่สำเร็จ', text: e instanceof NetError ? 'ไม่มีอินเทอร์เน็ต ลองใหม่อีกครั้ง หรือบอกครูโดยตรง' : e.message });
+    }
+    billsDialog();
+  }
+
   /* ---------------- เมนู ---------------- */
   $('btnMenu').onclick = async () => {
     const isSell = !$('scrSell').classList.contains('hidden');
@@ -688,6 +748,7 @@
       html: `<div style="display:grid;gap:8px">
         ${isSell ? '<button class="btn green" data-a="close">🔒 ปิดร้าน</button>' : ''}
         <button class="btn" data-a="reload">🔄 โหลดรายการสินค้า/สมาชิกใหม่</button>
+        <button class="btn" data-a="bills">🧾 บิลวันนี้ / แจ้งบิลผิด</button>
         <button class="btn" data-a="sync">📤 ส่งข้อมูลที่ค้าง (${queue.length})</button>
         <button class="btn ${training ? 'on' : ''}" data-a="train">🎓 โหมดฝึกขาย: ${training ? 'เปิดอยู่' : 'ปิดอยู่'}</button>
         <p class="small muted">${dev ? 'เครื่อง: ' + esc(dev.name) + (dev.expires ? ' · ใช้ได้ถึง ' + esc(dev.expires.slice(0, 16)) : '') : ''}</p></div>`,
@@ -696,6 +757,7 @@
     const a = res && res.value;
     if (a === 'close') closeShop();
     if (a === 'reload') { await refresh(); toast(netBad ? 'โหลดไม่ได้ (ไม่มีเน็ต)' : 'โหลดข้อมูลแล้ว', netBad ? 'warning' : 'success'); }
+    if (a === 'bills') billsDialog();
     if (a === 'sync') { await flush(); toast(queue.length ? 'ยังส่งไม่ได้ (ไม่มีเน็ต)' : 'ส่งครบแล้ว', queue.length ? 'warning' : 'success'); }
     if (a === 'train') {
       const r = await Swal.fire({ title: training ? 'ปิดโหมดฝึก?' : 'เปิดโหมดฝึกขาย?', text: training ? 'กลับไปบันทึกการขายจริง' : 'รายการที่บันทึกระหว่างฝึกจะไม่เข้าระบบ', showCancelButton: true, confirmButtonText: 'ตกลง', cancelButtonText: 'ยกเลิก' });
