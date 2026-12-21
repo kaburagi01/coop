@@ -10,6 +10,8 @@
   let S = null;                              // ข้อมูลจาก adminInit
   let tab = 'dash';
   const can = () => S && S.me.role !== 'viewer';
+  const isOwner = () => !!S && (S.me.role === 'owner' || S.me.role === 'coowner');   // เจ้าของระบบ หรือ แอดมินหลัก
+  const ROLE_TH = { owner: '👑 เจ้าของระบบ', coowner: '⭐ แอดมินหลัก', admin: '✏️ แอดมินแก้ไขได้', viewer: '👁️ ดูอย่างเดียว' };
 
   setInterval(() => { $('clock').textContent = thaiClock(new Date()); }, 1000);
   $('nav').querySelectorAll('button').forEach(b => b.onclick = () => go(b.dataset.t));
@@ -53,12 +55,12 @@
       S = r;
       $('loginView').classList.add('hidden');
       $('appView').classList.remove('hidden');
-      $('who').textContent = S.me.name + (S.me.role === 'viewer' ? ' (ดูอย่างเดียว)' : '');
+      $('who').textContent = S.me.name + (S.me.role === 'viewer' ? ' (ดูอย่างเดียว)' : S.me.role === 'coowner' ? ' ⭐' : '');
       $('who').classList.remove('hidden');
       $('btnLogout').classList.remove('hidden');
       $('title').textContent = 'สหกรณ์ ' + (S.settings.schoolName || 'โรงเรียน') + ' · หน้าครู';
-      $('navWipe').classList.toggle('hidden', S.me.role !== 'owner');
-      if (tab === 'wipe' && S.me.role !== 'owner') tab = 'dash';
+      $('navWipe').classList.toggle('hidden', !isOwner());
+      if (tab === 'wipe' && !isOwner()) tab = 'dash';
       applyHidden();
       if (hidden().includes(tab)) tab = 'dash';
       go(tab);
@@ -295,7 +297,7 @@
   async function products() {
     const goneCount = S.products.filter(p => p.active === 'เลิกขาย').length;
     const list = S.products.filter(p => (showGone ? p.active === 'เลิกขาย' : p.active !== 'เลิกขาย') && (!prodCat || p.category === prodCat) && (!prodFilter || (p.name + ' ' + p.code + ' ' + p.barcode).toLowerCase().includes(prodFilter.toLowerCase())));
-    const owner = S.me.role === 'owner';
+    const owner = isOwner();
     const actBtns = p => {
       if (!can()) return '';
       const c = esc(p.code), b = [];
@@ -1032,11 +1034,11 @@
         <button class="btn" id="mImp" ${ro()}>📋 นำเข้ารายชื่อ</button>
         <button class="btn blue" id="mBook">📒 พิมพ์สมุดภาพสมาชิก</button>
         <button class="btn blue" id="mCard">🪪 พิมพ์บัตร QR</button>
-        ${S.me.role === 'owner' && list.some(m => (m.status || 'ปกติ') !== 'ปกติ') ? '<button class="btn red" id="mPurge" title="แอดมินหลัก: ลบคนที่ย้ายออก/ลาออก/จบ ที่ติ๊กไว้">🗑️ ลบที่ติ๊ก (ย้าย/ลาออก/จบ)</button>' : ''}
+        ${isOwner() && list.some(m => (m.status || 'ปกติ') !== 'ปกติ') ? '<button class="btn red" id="mPurge" title="แอดมินหลัก: ลบคนที่ย้ายออก/ลาออก/จบ ที่ติ๊กไว้">🗑️ ลบที่ติ๊ก (ย้าย/ลาออก/จบ)</button>' : ''}
         <span class="muted small">${list.length} คน</span>
       </div>
       <div class="tablebox"><table class="t"><tr><th></th><th>เลขที่สมาชิก</th><th>ชื่อ-สกุล</th><th>ชั้น</th><th>เลขที่</th><th>สถานะ</th><th></th></tr>
-      ${list.map(m => `<tr><td>${S.me.role === 'owner' && (m.status || 'ปกติ') !== 'ปกติ' ? `<input type="checkbox" data-pg="${esc(m.id)}" style="margin-right:6px">` : ''}${m.photo ? `<img class="thumb" src="${m.photo}">` : '<div class="thumb">👤</div>'}</td><td>${esc(m.id)}</td><td>${esc(m.name)}</td><td>${esc(m.class)}</td><td>${esc(m.no)}</td>
+      ${list.map(m => `<tr><td>${isOwner() && (m.status || 'ปกติ') !== 'ปกติ' ? `<input type="checkbox" data-pg="${esc(m.id)}" style="margin-right:6px">` : ''}${m.photo ? `<img class="thumb" src="${m.photo}">` : '<div class="thumb">👤</div>'}</td><td>${esc(m.id)}</td><td>${esc(m.name)}</td><td>${esc(m.class)}</td><td>${esc(m.no)}</td>
         <td>${(m.status || 'ปกติ') === 'ปกติ' ? '<span class="tag green">ปกติ</span>' : `<span class="tag">${esc(m.status)}</span>`}</td>
         <td class="nowrap"><button class="btn sm" data-e="${esc(m.id)}" ${ro()}>แก้ไข</button> ${can() ? `<button class="btn sm red" data-del="${esc(m.id)}" title="ลบจริง ได้เฉพาะคนที่ไม่มีประวัติเลย (พิมพ์ผิด/เพิ่มซ้ำ)">🗑️</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีสมาชิก</td></tr>'}</table></div>`;
     $('mq').oninput = e => { memFilter = e.target.value; const pos = e.target.selectionStart; members(); $('mq').focus(); $('mq').setSelectionRange(pos, pos); };
@@ -1296,10 +1298,10 @@
       <div class="card"><h2>เครื่องหน้าร้าน</h2>
         <button class="btn purple" id="dvAdd" ${ro()}>+ ลงทะเบียนมือถือหน้าร้าน (สร้าง QR)</button>
         <button class="btn" id="dvSign">🖨️ พิมพ์ป้าย QR เข้าหน้าร้าน</button>
-        ${S.me.role === 'owner' && S.devices.some(d => d.active !== 'ใช่' || (d.expires && d.expires < ymd())) ? '<button class="btn red" id="dvPurgeAll">🗑️ ลบเครื่องที่ยกเลิก/หมดอายุทั้งหมด</button>' : ''}
+        ${isOwner() && S.devices.some(d => d.active !== 'ใช่' || (d.expires && d.expires < ymd())) ? '<button class="btn red" id="dvPurgeAll">🗑️ ลบเครื่องที่ยกเลิก/หมดอายุทั้งหมด</button>' : ''}
         <table class="t" style="margin-top:10px"><tr><th>ชื่อเครื่อง</th><th>ลงทะเบียนเมื่อ</th><th>ใช้ล่าสุด</th><th>สถานะ</th><th></th></tr>
         ${S.devices.filter(d => !d.expires || d.expires >= ymd()).map(d => `<tr><td>${esc(d.name)}${d.expires ? '<br><span class="small muted">ชั่วคราว ใช้ได้ถึง ' + esc(String(d.expires).slice(0, 16)) + '</span>' : ''}</td><td>${esc(d.createdAt)}</td><td>${esc(d.lastSeen)}</td><td>${d.active === 'ใช่' ? '<span class="tag green">ใช้งาน</span>' : '<span class="tag red">ยกเลิกแล้ว</span>'}</td>
-          <td class="nowrap">${d.active === 'ใช่' && can() ? `<button class="btn sm red" data-rv="${esc(d.id)}">ยกเลิกเครื่อง</button> ` : ''}${S.me.role === 'owner' ? `<button class="btn sm" data-dvdel="${esc(d.id)}" title="ลบออกจากรายการ (แอดมินหลัก)">🗑️ ลบ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีเครื่อง</td></tr>'}</table></div>
+          <td class="nowrap">${d.active === 'ใช่' && can() ? `<button class="btn sm red" data-rv="${esc(d.id)}">ยกเลิกเครื่อง</button> ` : ''}${isOwner() ? `<button class="btn sm" data-dvdel="${esc(d.id)}" title="ลบออกจากรายการ (แอดมินหลัก)">🗑️ ลบ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีเครื่อง</td></tr>'}</table></div>
       ${(() => { let b = null; try { b = JSON.parse(st.lastBackup || 'null'); } catch (e) { /* ignore */ }
         const old = b && (Date.now() - new Date(String(b.at).replace(' ', 'T') + '+07:00').getTime()) > 8 * 864e5;
         return `<div class="card"><h2>💾 สำรองข้อมูล</h2>
@@ -1307,7 +1309,7 @@
           <a href="${esc(b.folderUrl)}" target="_blank" rel="noopener">📁 เปิดโฟลเดอร์ "สำรองข้อมูลสหกรณ์" ใน Google Drive</a></p>`
           : '<p class="muted">ยังไม่เคยสำรองข้อมูล</p>'}
         <p class="small muted">ระบบสำรองทั้งไฟล์ทุกวันศุกร์ 18:00 น. เก็บไว้ 12 ชุดล่าสุด (ประมาณ 3 เดือน) · ถ้าข้อมูลเสีย ให้เปิดไฟล์สำรองชุดที่ต้องการแล้วแจ้งผู้ดูแลระบบ</p>
-        ${S.me.role === 'owner' ? '<button class="btn blue" id="bkNow">💾 สำรองตอนนี้</button>' : ''}</div>`; })()}
+        ${isOwner() ? '<button class="btn blue" id="bkNow">💾 สำรองตอนนี้</button>' : ''}</div>`; })()}
       <div class="card"><h2>↕️ ลำดับสินค้าแบบ "จัดเอง"</h2>
         <p class="small muted">ใช้ตอนพิมพ์แคตตาล็อก สติกเกอร์ QR และป้ายราคา เมื่อเลือก "เรียงจัดเอง" · สินค้าใหม่ที่ยังไม่ได้จัดจะต่อท้ายตามรหัส</p>
         <div class="tablebox" style="max-height:320px"><table class="t" id="poTable"></table></div>
@@ -1316,12 +1318,21 @@
         <p class="small muted">ปิดเมนูที่ยังไม่ใช้ เพื่อไม่ให้สับสน (ข้อมูลไม่หาย เปิดกลับมาได้ทุกเมื่อ) · ตอนนี้ระยะที่ 1 ยังไม่ใช้ หุ้น/เงินออม จึงซ่อนไว้</p>
         <div class="chips" id="hmList">${MENUS.map(([k, l]) => `<label class="chip" style="cursor:pointer"><input type="checkbox" data-hm="${k}" ${hidden().includes(k) ? '' : 'checked'} ${ro()}> ${l}</label>`).join('')}</div>
         <button class="btn green" id="hmSave" style="margin-top:8px" ${ro()}>บันทึกเมนูที่แสดง</button></div>
-      ${S.me.role === 'owner' ? `<div class="card"><h2>ผู้เข้าหน้าครู (Gmail)</h2>
+      ${isOwner() ? (() => { const nCo = S.admins.filter(a => a.role === 'coowner').length, mx = S.coownerMax || 3, left = mx - nCo;
+        return `<div class="card"><h2>ผู้เข้าหน้าครู (Gmail)</h2>
+        <div class="alert ${left > 0 ? 'green' : 'yellow'}" style="margin:0 0 8px">⭐ แอดมินหลัก: ใช้ไป <b>${nCo}/${mx}</b> คน · ${left > 0 ? 'เพิ่มได้อีก <b>' + left + '</b> คน' : '<b>เต็มแล้ว</b> ต้องลบหรือลดสิทธิ์คนเดิมก่อน'} · แอดมินแก้ไขได้ / ดูอย่างเดียว เพิ่มได้ไม่จำกัด</div>
         <div class="row wrap"><input type="email" id="adEmail" placeholder="อีเมล Gmail" style="max-width:260px"><input type="text" id="adName" placeholder="ชื่อ" style="max-width:200px">
-          <select id="adRole" style="max-width:200px"><option value="admin">แอดมิน (แก้ไขได้)</option><option value="viewer">ดูอย่างเดียว</option></select><button class="btn purple" id="adAdd">+ เพิ่ม</button></div>
+          <select id="adRole" style="max-width:240px"><option value="admin">✏️ แอดมินแก้ไขได้</option><option value="viewer">👁️ ดูอย่างเดียว</option><option value="coowner" ${left > 0 ? '' : 'disabled'}>⭐ แอดมินหลัก (เหลือ ${Math.max(0, left)} ที่)</option></select><button class="btn purple" id="adAdd">+ เพิ่ม</button></div>
+        <details style="margin-top:6px"><summary class="small">สิทธิ์แต่ละระดับทำอะไรได้บ้าง</summary><div class="small" style="line-height:1.7;margin-top:4px">
+          👁️ <b>ดูอย่างเดียว</b> ดูทุกหน้า พิมพ์รายงานได้ แก้ไขไม่ได้<br>
+          ✏️ <b>แอดมินแก้ไขได้</b> งานประจำวันทั้งหมด: สินค้า รับเข้า ตรวจปิดร้าน ใบเสร็จ เวร เวลาเปิดร้าน<br>
+          ⭐ <b>แอดมินหลัก</b> ทำได้ทุกอย่างเหมือนเจ้าของระบบ: เพิ่ม/ลบแอดมิน ล้างข้อมูล ลบสมาชิก ลบเครื่อง สำรองข้อมูล · แตะบัญชีเจ้าของระบบไม่ได้ และเปลี่ยนสิทธิ์/ลบตัวเองไม่ได้<br>
+          👑 <b>เจ้าของระบบ</b> ${esc(S.admins.find(a => a.role === 'owner')?.email || '')} ลบไม่ได้ · งานหลังบ้านของ Google (อัปเดตโค้ด ให้สิทธิ์ใหม่) ต้องใช้บัญชีนี้</div></details>
         <table class="t" style="margin-top:10px"><tr><th>อีเมล</th><th>ชื่อ</th><th>สิทธิ์</th><th></th></tr>
-        ${S.admins.map(a => `<tr><td>${esc(a.email)}</td><td>${esc(a.name)}</td><td>${a.role === 'owner' ? 'แอดมินหลัก' : a.role === 'viewer' ? 'ดูอย่างเดียว' : 'แอดมิน'}</td>
-          <td>${a.role === 'owner' ? '' : `<button class="btn sm red" data-ad="${esc(a.email)}">ลบ</button>`}</td></tr>`).join('')}</table></div>` : ''}`;
+        ${S.admins.slice().sort((x, y) => ['owner', 'coowner', 'admin', 'viewer'].indexOf(x.role) - ['owner', 'coowner', 'admin', 'viewer'].indexOf(y.role)).map(a => { const me = a.email.toLowerCase() === String(S.me.email || '').toLowerCase(), fixed = a.role === 'owner' || me;
+          return `<tr><td>${esc(a.email)}${me ? ' <span class="tag">คุณ</span>' : ''}</td><td>${esc(a.name)}</td>
+          <td>${fixed ? ROLE_TH[a.role] || a.role : `<select data-adr="${esc(a.email)}" data-nm="${esc(a.name)}">${['coowner', 'admin', 'viewer'].map(r => `<option value="${r}" ${a.role === r ? 'selected' : ''} ${r === 'coowner' && a.role !== 'coowner' && left <= 0 ? 'disabled' : ''}>${ROLE_TH[r]}</option>`).join('')}</select>`}</td>
+          <td>${fixed ? '' : `<button class="btn sm red" data-ad="${esc(a.email)}">ลบ</button>`}</td></tr>`; }).join('')}</table></div>`; })() : ''}`;
     $('stSave').onclick = async () => {
       const v = {};
       ['schoolName', 'coopName', 'teacherName', 'directorName', 'sharePrice', 'yearStart', 'yearEnd', 'coopAddress', 'rcptBook', 'rcptNext', 'rcptPerBook'].forEach(k => { v[k] = $('s_' + k).value.trim(); });
@@ -1377,7 +1388,16 @@
       await reload(); settings();
     });
     if ($('adAdd')) {
-      $('adAdd').onclick = async () => { await save('saveAdmin', { email: $('adEmail').value, name: $('adName').value, role: $('adRole').value }, 'เพิ่มแล้ว'); await reload(); settings(); };
+      $('adAdd').onclick = async () => {
+        const role = $('adRole').value;
+        if (role === 'coowner') { const c = await Swal.fire({ icon: 'warning', title: 'เพิ่มแอดมินหลัก?', html: `<b>${esc($('adEmail').value)}</b> จะทำได้ทุกอย่างเหมือนเจ้าของระบบ รวมถึงล้างข้อมูลและเพิ่ม/ลบแอดมิน`, showCancelButton: true, confirmButtonText: 'เพิ่ม', cancelButtonText: 'ยกเลิก' }); if (!c.isConfirmed) return; }
+        try { await save('saveAdmin', { email: $('adEmail').value, name: $('adName').value, role }, 'เพิ่มแล้ว'); } catch (e) { return; }
+        await reload(); settings();
+      };
+      $('content').querySelectorAll('[data-adr]').forEach(sel => sel.onchange = async () => {
+        try { await save('saveAdmin', { email: sel.dataset.adr, name: sel.dataset.nm, role: sel.value }, 'เปลี่ยนสิทธิ์แล้ว'); } catch (e) { /* แจ้งแล้ว */ }
+        await reload(); settings();
+      });
       $('content').querySelectorAll('[data-ad]').forEach(b => b.onclick = async () => {
         const c = await Swal.fire({ title: 'ลบสิทธิ์ ' + b.dataset.ad + '?', showCancelButton: true, confirmButtonText: 'ลบ', cancelButtonText: 'ไม่', confirmButtonColor: '#c62828' });
         if (!c.isConfirmed) return;
@@ -1582,7 +1602,7 @@
     const lastEnd = (today.slice(5) > ye ? endY - 1 : endY - 1) + '-' + ye;   // วันปิดปีบัญชีที่ผ่านมาล่าสุด
     const defCut = today >= endY + '-' + ye ? endY + '-' + ye : lastEnd;
     const defYear = Number(defCut.slice(0, 4)) + 543;
-    const owner = S.me.role === 'owner';
+    const owner = isOwner();
     $('finBody').innerHTML = `<div class="card"><h2>คิดปันผลประจำปี</h2>
         <p class="small muted" style="margin-top:0">ปันผลคิดจากมูลค่าหุ้นของสมาชิก ณ วันปิดปีบัญชี × อัตราร้อยละ แล้วปัดเศษสตางค์ทิ้ง ยอดปันผลจะสะสมเป็น "ค้างจ่าย" และจ่ายเป็นเงินสดตอนปิดบัญชี (จบ ป.6 / ย้าย)</p>
         <div class="row wrap">
@@ -2189,7 +2209,7 @@
 
   /* ---------------- ล้างข้อมูล (แอดมินหลัก) ---------------- */
   function wipe() {
-    if (S.me.role !== 'owner') { $('content').innerHTML = '<p class="muted">เฉพาะแอดมินหลักเท่านั้น</p>'; return; }
+    if (!isOwner()) { $('content').innerHTML = '<p class="muted">เฉพาะแอดมินหลักเท่านั้น</p>'; return; }
     const today = ymd(), d = new Date();
     const monthStart = today.slice(0, 8) + '01';
     const ys = S.settings.yearStart || '05-16';
