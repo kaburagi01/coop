@@ -291,7 +291,7 @@
       <div class="tablebox"><table class="t"><tr><th>วันที่</th><th>นักเรียนเวร</th><th>เหรัญญิก</th><th class="n">ยอดขาย</th><th class="n">เงินที่นับได้</th><th class="n">ส่วนต่าง</th><th>สถานะ</th><th></th></tr>
       ${S.days.map(d => `<tr><td>${thaiDate(d.date)}</td><td>${esc(d.sellers)}</td><td>${esc(d.treasurer)}${d.treasurerOk === 'ใช่' ? ' ✓' : ''}</td>
         <td class="n">${d.closedAt ? baht(d.salesTotal) : '-'}</td><td class="n">${d.closedAt ? baht(d.cash) : '-'}</td>
-        <td class="n ${num(d.diff) ? 'bad' : ''}">${d.closedAt ? baht(d.diff) : '-'}</td><td>${tag(d.status)}${d.verifiedBy ? `<div class="small muted">${esc(d.verifiedBy)}</div>` : ''}</td>
+        <td class="n ${num(d.diff) ? 'bad' : ''}">${d.closedAt ? baht(d.diff) : '-'}</td><td>${tag(d.status)}${d.verifiedBy ? `<div class="small muted">${esc(d.verifiedBy)}</div>` : ''}${d.closeHistory ? `<div class="small" style="color:#6a1b9a" title="${esc(d.closeHistory)}">🔁 ปิดร้าน ${d.closeHistory.split(' | ').length + 1} รอบ<div class="muted">${d.closeHistory.split(' | ').map(esc).join('<br>')}</div></div>` : ''}${d.flagged ? `<div class="small" style="color:#e65100">⚠️ บิลมีป้ายเตือน ${d.flagged} บิล (กด 🧾 บิล)</div>` : ''}</td>
         <td style="white-space:nowrap"><button class="btn sm" data-bl="${esc(d.date)}">🧾 บิล</button> ${d.status === 'รอครูตรวจ' && can() ? `<button class="btn sm green" data-v="${esc(d.date)}">ยืนยัน</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">ยังไม่มีวันขาย</td></tr>'}
       </table></div>`;
     $('content').querySelectorAll('[data-vb]').forEach(b => b.onclick = async () => { if (await voidBill(b.dataset.vb, b.dataset.why)) days(); });
